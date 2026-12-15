@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-llm check run
+.PHONY: help install lint format typecheck test test-integration test-llm check check-all run \
+	db-up db-down migrate seed
 
 help: ## Lista os comandos disponíveis
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-18s %s\n", $$1, $$2}'
 
 install: ## Instala as dependências do lockfile
 	uv sync --locked
@@ -18,15 +19,32 @@ format: ## Corrige lint e formatação
 typecheck: ## Verifica os tipos
 	uv run mypy
 
-test: ## Executa os testes
+test: ## Executa os testes que não dependem de serviços externos
 	uv run pytest
+
+test-integration: ## Testa contra o Postgres (exige make db-up)
+	uv run pytest -m integration
 
 test-llm: ## Testa os modelos reais (exige chaves no .env, pode gerar custo)
 	@# O LiteLLM não fecha a conexão após um timeout; o aviso não indica falha nossa.
 	uv run pytest -m llm -v -rs --log-cli-level=WARNING \
 		-W ignore::pytest.PytestUnraisableExceptionWarning
 
-check: lint typecheck test ## Executa todas as verificações
+check: lint typecheck test ## Verificações rápidas, sem banco nem LLM
+
+check-all: check test-integration ## Verificações rápidas e testes de integração
+
+db-up: ## Sobe o Postgres local e espera ficar pronto
+	docker compose up -d --wait
+
+db-down: ## Para o Postgres local (os dados ficam no volume)
+	docker compose down
+
+migrate: ## Aplica as migrações no banco de desenvolvimento
+	uv run alembic upgrade head
+
+seed: ## Recria os dados sintéticos no banco de desenvolvimento
+	uv run python -m self_service_agent.infra.seed
 
 run: ## Sobe a API em modo de desenvolvimento
 	uv run uvicorn self_service_agent.api.app:create_app --factory --reload

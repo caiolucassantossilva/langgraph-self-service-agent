@@ -3,7 +3,7 @@
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP, a **Nexo ERP**. Um grafo em LangGraph tria a demanda, consulta bases, propõe ações e só executa mutações sensíveis depois de uma decisão humana.
 
 - **Repositório:** `caiolucassantossilva/langgraph-self-service-agent`
-- **Estado:** Fase 0 concluída; Fase 1 implementada e validada com o Gemini; falta validar a Anthropic
+- **Estado:** Fases 0 e 2 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
 - **Versões verificadas em:** 14/12/2026
 
 O cenário se inspira no contexto corporativo de empresas como a TOTVS, mas não usa marca, dados, documentação ou sistemas de nenhuma empresa real. Todos os dados são sintéticos.
@@ -106,7 +106,7 @@ As dependências Python principais foram resolvidas e instaladas juntas em uma v
 
 | Item | Situação | Ação |
 |---|---|---|
-| Docker | **Não instalado** | Instalar antes da Fase 2 |
+| Docker / Compose | 29.10.2 / 5.8.1 | Instalados na Fase 1; Postgres 17.12 com pgvector 1.0.0 |
 | uv | 0.13.15 | Atualizado na Fase 0 |
 | Python do sistema | 3.14.4 | Usar 3.13 via `uv`, por ser a versão testada |
 | Ollama | Instalado, servidor parado | `ollama serve` e `ollama pull bge-m3` na Fase 4 |
@@ -182,7 +182,7 @@ Servem de roteiro de demonstração e de testes ponta a ponta.
 
 ### Dados sintéticos
 
-Gerados por `scripts/seed.py` com semente fixa: 3 tenants, cerca de 15 usuários, 60 faturas, 3 contratos e 25 a 30 artigos de base de conhecimento escritos para o projeto. Dois tenants devem ter números de fatura parecidos, para os testes de isolamento terem valor.
+Gerados por `self_service_agent.infra.seed` (`make seed`) com semente fixa e datas relativas a uma data de referência: 3 tenants, 15 usuários (2 deles operadores, sem tenant), 60 faturas, 3 contratos e, na Fase 4, 25 a 30 artigos de base de conhecimento escritos para o projeto. Dois tenants devem ter números de fatura parecidos, para os testes de isolamento terem valor.
 
 ---
 
@@ -628,7 +628,7 @@ A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
 | `llm_calls` | `turn_id`, `node`, `alias`, `served_model`, tokens, `cost_usd`, `latency_ms` | Fonte do benchmark |
 | `kb_articles`, `kb_chunks` | `content`, `embedding vector(1024)`, `tsv tsvector` | Índices HNSW e GIN |
 
-O Alembic gerencia essas tabelas. As tabelas do checkpointer e do Store são criadas pelo `setup()` do próprio LangGraph, em um script separado, e ficam excluídas do autogenerate.
+O Alembic gerencia essas tabelas. Cada uma entra na migração da fase que a usa: as de domínio, `action_executions` e `audit_events` na Fase 2; `kb_*` na 4; `conversations` e `turns` na 5; `approvals` na 6; `llm_calls` na 8. As tabelas do checkpointer e do Store são criadas pelo `setup()` do próprio LangGraph, em um script separado, e ficam excluídas do autogenerate.
 
 ---
 
@@ -947,11 +947,9 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 
 **Pronto quando:** `TriageResult` volta válido dos dois provedores, com tokens e custo registrados.
 
-### Fase 2: domínio e banco
+### Fase 2: domínio e banco (concluída)
 
 **Estudar:** SQLAlchemy assíncrono, transações, Alembic.
-
-**Pré-requisito:** Docker instalado.
 
 1. Subir Postgres com pgvector pelo `compose.yaml`.
 2. Criar as tabelas de domínio e a primeira migração.
@@ -960,6 +958,13 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 5. Escrever o seed determinístico e os testes de isolamento e idempotência.
 
 **Pronto quando:** executar a mesma proposta duas vezes altera o banco uma vez.
+
+**Resultado:** critério atendido, inclusive com cinco execuções simultâneas da mesma proposta. O desenho está no [ADR 0003](docs/adr/0003-execucao-idempotente-de-acoes.md). Além do previsto:
+
+- O banco também garante o isolamento: chaves estrangeiras compostas `(id, tenant_id)` impedem, por exemplo, um crédito ligado à fatura de outro tenant.
+- `audit_events` recusa `UPDATE` e `DELETE` por gatilho.
+- Um teste estrutural falha se um método público de repositório não exigir `tenant_id` nomeado.
+- Os testes de integração rodam em um banco `nexo_test` próprio, migrado pelo Alembic, e o CI sobe um Postgres para eles. `make check` continua sem depender do banco; `make check-all` inclui a integração.
 
 ### Fase 3: primeiro grafo, sem agentes
 
@@ -1098,6 +1103,9 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | O `CallbackHandler` não aninha gerações manuais no nó | Custo por nó incorreto | Decorator `traced_node` |
 | O nó com `interrupt()` reexecuta a cada tentativa de retomada, inclusive inválida | Efeitos repetidos | Nó de pausa sem efeito colateral |
 | Pydantic fora da allowlist em modo estrito volta do checkpoint como `dict`, com aviso e sem exceção | Erro distante da causa | Estado só com tipos JSON (D6) |
+| No SQLAlchemy 2.1, `Result.tuples()` é obsoleto e `Select` é genérico variádico | Aviso tratado como erro nos testes; erro no mypy com `Select[tuple[...]]` | Desempacotar as linhas direto e deixar o mypy inferir o tipo |
+| Dois `conftest.py` viram o mesmo módulo `conftest` no mypy | O mypy para de verificar | `explicit_package_bases = true` e `mypy_path = "src"` |
+| Teste de concorrência com só duas tarefas | Sem a trava na fatura, falhou em só 1 de 3 execuções | Seis tarefas: falhou em 5 de 5 sem a trava |
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
 
 ### A verificar durante a implementação

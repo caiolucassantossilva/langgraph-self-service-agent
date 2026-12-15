@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
+    # Driver psycopg 3, que atende tanto o SQLAlchemy assíncrono quanto o Alembic.
+    database_url: SecretStr = SecretStr("postgresql+psycopg://nexo:nexo@localhost:5432/nexo")
+
     # Nomes convencionais dos provedores, sem o prefixo APP_.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")

@@ -5,10 +5,13 @@ description = "Motor de atendimento e autosserviço multiagente com LangGraph (p
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.168.0",
     "litellm>=1.113.4",
+    "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn>=0.57.0",
 ]
 
@@ -37,15 +40,21 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "migrations"]
+# Nomeia os módulos pelo caminho (tests.integration.conftest), para os conftest.py não colidirem.
+explicit_package_bases = true
+mypy_path = "src"
 plugins = ["pydantic.mypy"]
 
 [tool.pytest]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib", "--strict-markers", "-m", "not llm"]
+addopts = ["--import-mode=importlib", "--strict-markers", "-m", "not llm and not integration"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["llm: chama modelos reais, exige chaves e pode gerar custo"]
+markers = [
+    "llm: chama modelos reais, exige chaves e pode gerar custo",
+    "integration: usa o Postgres de teste (make db-up)",
+]
 filterwarnings = [
     "error",
     # Tipos internos do LiteLLM, sem efeito sobre este projeto.
