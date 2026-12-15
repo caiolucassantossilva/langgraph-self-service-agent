@@ -1,0 +1,31 @@
+"""Configuração da aplicação, lida do ambiente e do arquivo .env."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="APP_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,  # "CHAVE=" no .env equivale a não definir a chave
+        extra="ignore",
+        frozen=True,
+        validate_by_name=True,
+    )
+
+    environment: Literal["development", "test", "production"] = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Nomes convencionais dos provedores, sem o prefixo APP_.
+    anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
