@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install lint format typecheck test test-integration test-llm check check-all run \
-	db-up db-down migrate seed
+	db-up db-down migrate seed snapshot chat
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-18s %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ test-llm: ## Testa os modelos reais (exige chaves no .env, pode gerar custo)
 	uv run pytest -m llm -v -rs --log-cli-level=WARNING \
 		-W ignore::pytest.PytestUnraisableExceptionWarning
 
+snapshot: ## Regenera docs/graph.mmd depois de mudar o grafo
+	UPDATE_SNAPSHOTS=1 uv run pytest tests/graph/test_diagram.py -q
+
 check: lint typecheck test ## Verificações rápidas, sem banco nem LLM
 
 check-all: check test-integration ## Verificações rápidas e testes de integração
@@ -45,6 +48,9 @@ migrate: ## Aplica as migrações no banco de desenvolvimento
 
 seed: ## Recria os dados sintéticos no banco de desenvolvimento
 	uv run python -m self_service_agent.infra.seed
+
+chat: ## Conversa com o grafo pelo terminal (exige make db-up seed e uma chave no .env)
+	uv run python scripts/chat.py
 
 run: ## Sobe a API em modo de desenvolvimento
 	uv run uvicorn self_service_agent.api.app:create_app --factory --reload

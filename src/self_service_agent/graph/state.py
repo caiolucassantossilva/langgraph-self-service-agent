@@ -1,0 +1,91 @@
+"""Estado e contexto do grafo (§7.5 do plano).
+
+O estado vai para o checkpoint e guarda só tipos JSON (D6): cada dicionário é o
+`model_dump(mode="json")` de um contrato. Identidade e dependências ficam no contexto,
+que é passado a cada execução e nunca é gravado.
+"""
+
+import operator
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Literal, TypedDict
+from uuid import UUID
+
+from self_service_agent.domain.models import UserRole
+from self_service_agent.domain.services import DomainServices
+from self_service_agent.llm.gateway import LLMGateway
+from self_service_agent.policy.limits import TurnLimits
+
+Json = dict[str, Any]
+
+# Destinos possíveis depois de um nó de decisão.
+Route = Literal[
+    "triage",
+    "knowledge_agent",
+    "billing_agent",
+    "access_agent",
+    "handoff",
+    "compose_response",
+]
+InputRejection = Literal["empty", "too_long"]
+
+
+class ChatMessage(TypedDict):
+    role: Literal["user", "assistant"]
+    content: str  # mensagens do usuário são gravadas já mascaradas
+
+
+class TurnInput(TypedDict):
+    """O que quem chama o grafo envia a cada turno."""
+
+    turn_id: str
+    user_input: str
+
+
+class SupportState(TypedDict, total=False):
+    # Persistem entre turnos.
+    messages: Annotated[list[ChatMessage], operator.add]
+    clarification_count: int
+
+    # Entrada do turno.
+    turn_id: str
+    user_input: str
+
+    # Campos do turno: load_context zera todos (ver TURN_DEFAULTS).
+    input_rejection: InputRejection | None
+    triage: Json | None  # TriageResult
+    route: Route | None
+    clarification: str | None  # pergunta a fazer ao cliente
+    specialist_result: Json | None  # SpecialistResult
+    escalation: Json | None  # Escalation
+    handoff: Json | None  # Handoff
+    reply: Json | None  # TurnReply
+    llm_usage: list[Json]  # LLMUsage de cada chamada do turno
+    turn_cost_usd: float
+    turn_llm_calls: int
+
+
+TURN_DEFAULTS: SupportState = {
+    "input_rejection": None,
+    "triage": None,
+    "route": None,
+    "clarification": None,
+    "specialist_result": None,
+    "escalation": None,
+    "handoff": None,
+    "reply": None,
+    "llm_usage": [],
+    "turn_cost_usd": 0.0,
+    "turn_llm_calls": 0,
+}
+
+
+@dataclass(frozen=True)
+class SupportContext:
+    """Quem fala e com o que o grafo conta. Não é persistido no checkpoint."""
+
+    tenant_id: UUID
+    user_id: UUID
+    role: UserRole
+    llm: LLMGateway
+    services: DomainServices
+    limits: TurnLimits = field(default_factory=TurnLimits)

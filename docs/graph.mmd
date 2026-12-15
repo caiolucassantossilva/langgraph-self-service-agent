@@ -1,0 +1,36 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	load_context(load_context)
+	guard_input(guard_input)
+	triage(triage)
+	knowledge_agent(knowledge_agent)
+	billing_agent(billing_agent)
+	access_agent(access_agent)
+	handoff(handoff)
+	compose_response(compose_response)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> load_context;
+	access_agent -.-> compose_response;
+	access_agent -.-> handoff;
+	billing_agent -.-> compose_response;
+	billing_agent -.-> handoff;
+	guard_input -.-> compose_response;
+	guard_input -.-> triage;
+	handoff --> compose_response;
+	knowledge_agent -.-> compose_response;
+	knowledge_agent -.-> handoff;
+	load_context --> guard_input;
+	triage -.-> access_agent;
+	triage -.-> billing_agent;
+	triage -.-> compose_response;
+	triage -.-> handoff;
+	triage -.-> knowledge_agent;
+	compose_response --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

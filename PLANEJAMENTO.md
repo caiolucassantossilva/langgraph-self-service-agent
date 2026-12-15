@@ -3,7 +3,7 @@
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP, a **Nexo ERP**. Um grafo em LangGraph tria a demanda, consulta bases, propõe ações e só executa mutações sensíveis depois de uma decisão humana.
 
 - **Repositório:** `caiolucassantossilva/langgraph-self-service-agent`
-- **Estado:** Fases 0 e 2 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
+- **Estado:** Fases 0, 2 e 3 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
 - **Versões verificadas em:** 14/12/2026
 
 O cenário se inspira no contexto corporativo de empresas como a TOTVS, mas não usa marca, dados, documentação ou sistemas de nenhuma empresa real. Todos os dados são sintéticos.
@@ -488,6 +488,7 @@ class SupportContext:  # não é persistido no checkpoint
 ```
 
 - Cada dicionário é o `model_dump(mode="json")` do contrato correspondente.
+- **Implementado na Fase 3 com duas diferenças** ([ADR 0004](docs/adr/0004-estado-json-e-rota-decidida-no-no.md)): `messages` é uma lista de dicionários `{"role", "content"}` com `operator.add`, porque o `add_messages` converte para objetos do `langchain_core`; e os nós gravam a rota decidida em `route`, que as arestas só leem. O código está em `graph/state.py`.
 - Identidade e dependências ficam no `SupportContext`, injetado em cada execução com `context_schema`.
 - Na retomada de uma aprovação, o contexto representa o **solicitante original**. Quem decidiu fica em `decided_by`.
 - O histórico do laço de ferramentas vive no estado do subgrafo, não em `SupportState`.
@@ -979,6 +980,14 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 
 **Pronto quando:** cada intenção chega ao nó certo e J6 para após dois esclarecimentos.
 
+**Resultado:** critério atendido nos testes com `FakeLLMGateway` e com o Gemini real. Notas:
+
+- Os especialistas ainda são provisórios e respondem um texto fixo. Até a Fase 6, uma proposta de ação vai para `handoff` (E3), nunca para execução.
+- `graph/conversation.py` conduz os turnos e é usado pelos testes e pelo `make chat`. O snapshot do diagrama fica em `docs/graph.mmd` e é regenerado com `make snapshot`.
+- O orçamento por turno (US$ 0,10 e 12 chamadas) é verificado antes de cada chamada. Esgotado, o turno escala com E8 sem chamar o modelo.
+- Com o modelo real, a J6 falhou na primeira tentativa: depois de um esclarecimento, o `gemini-3.5-flash-lite` classificou "Não funciona" como `knowledge`. Uma regra no prompt corrigiu o caso, e `tests/llm/test_triage_prompt.py` cobre as jornadas sensíveis ao prompt.
+- A mensagem bruta do usuário ainda fica em `user_input` no checkpoint daquele turno; só o histórico é mascarado. Na Fase 7, o serviço da API mascara antes de chamar o grafo.
+
 ### Fase 4: especialistas e base de conhecimento
 
 **Estudar:** subgrafos, laço de ferramentas, busca híbrida.
@@ -1106,6 +1115,10 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | No SQLAlchemy 2.1, `Result.tuples()` é obsoleto e `Select` é genérico variádico | Aviso tratado como erro nos testes; erro no mypy com `Select[tuple[...]]` | Desempacotar as linhas direto e deixar o mypy inferir o tipo |
 | Dois `conftest.py` viram o mesmo módulo `conftest` no mypy | O mypy para de verificar | `explicit_package_bases = true` e `mypy_path = "src"` |
 | Teste de concorrência com só duas tarefas | Sem a trava na fatura, falhou em só 1 de 3 execuções | Seis tarefas: falhou em 5 de 5 sem a trava |
+| `add_messages` converte dicionários em objetos do `langchain_core` | O estado deixa de ser só JSON (D6) | Lista de dicionários com `operator.add` (ADR 0004) |
+| Campo que só existe no `input_schema` não é gravado no estado | `turn_id` sumiria após a entrada | Declarar o campo também em `SupportState` |
+| `LANGGRAPH_STRICT_MSGPACK` é lido na importação do LangGraph | Definir depois não tem efeito | Definir no início de cada ponto de entrada; um teste confere |
+| Nó tipado como `Callable[[State], ...]` não passa no mypy em `add_node` | O LangGraph casa o protocolo pelo nome do parâmetro, `state` | `Protocol` com `__call__(self, state: ...)` |
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
 
 ### A verificar durante a implementação
