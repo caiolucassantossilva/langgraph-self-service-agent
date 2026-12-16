@@ -18,7 +18,7 @@ from self_service_agent.llm.gateway import (
     LLMUsage,
     Message,
 )
-from self_service_agent.llm.models import CATALOG, ModelSpec, Provider
+from self_service_agent.llm.models import CATALOG, Catalog, ModelSpec, Provider, with_local_triage
 from self_service_agent.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -59,9 +59,9 @@ COOLDOWN_S = 60
 
 def build_router(
     keys: Mapping[Provider, SecretStr | None],
-    catalog: Mapping[Alias, tuple[ModelSpec, ...]] = CATALOG,
+    catalog: Catalog = CATALOG,
 ) -> Router:
-    """Monta o Router apenas com os provedores que têm chave.
+    """Monta o Router apenas com os provedores que têm chave; o Ollama não precisa de uma.
 
     O primeiro modelo disponível de cada alias é o primário. Assim, o projeto funciona
     com um único provedor, embora sem fallback.
@@ -72,21 +72,15 @@ def build_router(
     cooldown_policy = _ALLOWED_FAILS.model_dump(exclude_none=True)
     for alias, specs in catalog.items():
         groups: list[str] = []
-        available = [(spec, key) for spec in specs if (key := keys.get(spec.provider)) is not None]
-        for position, (spec, key) in enumerate(available):
+        available = [s for s in specs if s.provider == "ollama" or keys.get(s.provider)]
+        for position, spec in enumerate(available):
             group = alias if not groups else f"{alias}-fallback-{len(groups)}"
             groups.append(group)
             has_next = position < len(available) - 1
             model_list.append(
                 {
                     "model_name": group,
-                    "litellm_params": {
-                        "model": spec.model,
-                        "api_key": key.get_secret_value(),
-                        "max_tokens": spec.max_tokens,
-                        "timeout": spec.timeout_s,
-                        "reasoning_effort": spec.reasoning_effort,
-                    },
+                    "litellm_params": _litellm_params(spec, keys.get(spec.provider)),
                     "model_info": {"allowed_fails_policy": cooldown_policy} if has_next else {},
                 }
             )
@@ -103,15 +97,33 @@ def build_router(
     )
 
 
+def _litellm_params(spec: ModelSpec, key: SecretStr | None) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "model": spec.model,
+        "max_tokens": spec.max_tokens,
+        "timeout": spec.timeout_s,
+        **spec.options,
+    }
+    if key is not None:
+        params["api_key"] = key.get_secret_value()
+    if spec.reasoning_effort is not None:
+        params["reasoning_effort"] = spec.reasoning_effort
+    return params
+
+
 class LiteLLMGateway:
     def __init__(self, router: Router) -> None:
         self._router = router
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "LiteLLMGateway":
+        catalog = CATALOG
+        if settings.local_triage_model is not None:
+            catalog = with_local_triage(settings.local_triage_model, settings.ollama_base_url)
         return cls(
             build_router(
-                {"anthropic": settings.anthropic_api_key, "gemini": settings.gemini_api_key}
+                {"anthropic": settings.anthropic_api_key, "gemini": settings.gemini_api_key},
+                catalog,
             )
         )
 

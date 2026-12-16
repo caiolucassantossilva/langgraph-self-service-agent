@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     embedding_model: str = "ollama/bge-m3"
 
+    # Modelo do Ollama para a triagem, ex.: qwen3:4b. Sem ele, a triagem usa a nuvem (ADR 0006).
+    local_triage_model: str | None = None
+
     # Nomes convencionais dos provedores, sem o prefixo APP_.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")

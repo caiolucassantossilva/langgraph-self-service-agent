@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.llm.gateway import LLMOutputInvalid, LLMUnavailable
 from self_service_agent.llm.litellm_gateway import LiteLLMGateway, build_router
+from self_service_agent.settings import Settings
 
 KEY = SecretStr("chave-ficticia")
 MESSAGES = [{"role": "user", "content": "Quero a fatura 1042"}]
@@ -34,6 +35,7 @@ FLASH_LITE = "gemini/gemini-3.5-flash-lite"
 OPUS = "anthropic/claude-opus-5-5"
 SONNET = "anthropic/claude-sonnet-5-5"
 FLASH = "gemini/gemini-3.8-flash"
+QWEN = "ollama_chat/qwen3:4b"
 
 
 def failure(status: int) -> Exception:
@@ -53,11 +55,13 @@ class Provider:
     def __init__(self, replies: dict[str, str | Exception]) -> None:
         self.replies = replies
         self.attempts: list[str] = []
+        self.calls: list[dict[str, Any]] = []
         self._original = litellm.acompletion
 
     async def acompletion(self, *args: Any, **kwargs: Any) -> Any:
         model = kwargs["model"]
         self.attempts.append(model)
+        self.calls.append(kwargs)
         return await self._original(*args, **kwargs, mock_response=self.replies[model])
 
 
@@ -225,6 +229,51 @@ async def test_gemini_becomes_primary_when_it_is_the_only_provider(provider: Ins
 
     assert fake.attempts == [FLASH_LITE]
     assert usage.fallback_used is False
+
+
+def local_gateway() -> LiteLLMGateway:
+    settings = Settings(
+        _env_file=None,
+        local_triage_model="qwen3:4b",
+        ollama_base_url="http://ollama.teste",
+        anthropic_api_key=None,
+        gemini_api_key=KEY,
+    )
+    return LiteLLMGateway.from_settings(settings)
+
+
+async def test_local_model_answers_the_triage_for_free(provider: Install) -> None:
+    _, fake = provider({QWEN: VALID})
+
+    _, usage = await local_gateway().parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+
+    assert fake.attempts == [QWEN]
+    assert usage.fallback_used is False
+    assert usage.cost_usd == 0
+    sent = fake.calls[0]
+    assert sent["api_base"] == "http://ollama.teste"
+    assert sent["think"] is False
+    assert "reasoning_effort" not in sent
+    assert sent.get("api_key") is None  # a chave da nuvem não vai para o Ollama
+
+
+@pytest.mark.parametrize("status", [408, 500], ids=["timeout", "erro"])
+async def test_cloud_takes_over_when_the_local_model_fails(provider: Install, status: int) -> None:
+    _, fake = provider({QWEN: failure(status), FLASH_LITE: VALID})
+
+    _, usage = await local_gateway().parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+
+    assert fake.attempts[0] == QWEN
+    assert fake.attempts[-1] == FLASH_LITE
+    assert usage.fallback_used is True
+
+
+async def test_local_model_never_serves_the_specialists(provider: Install) -> None:
+    _, fake = provider({FLASH: "ok"})
+
+    await local_gateway().chat(alias="specialist", messages=MESSAGES)
+
+    assert fake.attempts == [FLASH]
 
 
 async def test_alias_without_provider_is_unavailable() -> None:

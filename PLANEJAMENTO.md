@@ -109,7 +109,8 @@ As dependências Python principais foram resolvidas e instaladas juntas em uma v
 | Docker / Compose | 29.10.2 / 5.8.1 | Instalados na Fase 1; Postgres 17.12 com pgvector 1.0.0 |
 | uv | 0.13.15 | Atualizado na Fase 0 |
 | Python do sistema | 3.14.4 | Usar 3.13 via `uv`, por ser a versão testada |
-| Ollama | 0.40.13, com o `bge-m3` | Baixado na Fase 4; cerca de 30 ms por embedding |
+| Ollama | 0.40.13, com o `bge-m3` e o `qwen3:4b` | Baixados na Fase 4; cerca de 30 ms por embedding na placa |
+| Placa de vídeo | GTX 1650, 4 GB | Comporta a triagem local, não os especialistas (ADR 0006) |
 | RAM / CPU / disco livre | 30 GB / 12 threads / 252 GB | Suficiente para o desenvolvimento |
 
 ### Contas e chaves
@@ -755,6 +756,8 @@ Essa divisão é uma hipótese. O benchmark da [§13](#13-testes-avaliação-e-b
 
 Preços conferidos na documentação do Gemini em 14/12/2026. O LiteLLM deve ser atualizado antes do benchmark, para o cálculo refletir a mudança de janeiro. O alias `strong` não tem fallback: ele existe só para o benchmark, e trocar o modelo invalidaria a medição.
 
+**Triagem local (opcional):** com `APP_LOCAL_TRIAGE_MODEL=qwen3:4b`, o modelo do Ollama vira o primário de `triage`, e os dois da nuvem ficam como fallback. Ver o [ADR 0006](docs/adr/0006-triagem-local-opcional.md).
+
 O alias `embed` **não tem fallback** para outro modelo: vetores de modelos diferentes não são comparáveis. Se falhar, a busca usa só texto.
 
 ### Regras do gateway
@@ -1132,6 +1135,7 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | Nó tipado como `Callable[[State], ...]` não passa no mypy em `add_node` | O LangGraph casa o protocolo pelo nome do parâmetro, `state` | `Protocol` com `__call__(self, state: ...)` |
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
 | Sem `allowed_fails`, o LiteLLM quase nunca põe em cooldown um grupo com um só modelo | Com o `gemini-3.8-flash` travando, cada chamada esperou 30 s antes do fallback | Política de falhas por modelo em `model_info`, só nos que têm fallback depois (ADR 0005) |
+| `qwen3:4b` e `bge-m3` não cabem juntos em 4 GB de vídeo | O Ollama troca um pelo outro, e a pergunta espera de 10 a 13 s | Embedding das perguntas na CPU quando a triagem é local (ADR 0006) |
 | Busca textual com OU entre as palavras | Casa quase qualquer pergunta, inclusive fora da base | O corte de evidência usa só a similaridade do vetor |
 | `make seed` apaga todas as tabelas do metadata de domínio | A base de conhecimento sumiria a cada seed | Tabelas `kb_*` em um metadata separado |
 | mypy estrito recusa `{**a, ...}` quando `a` é outro TypedDict | Erro `typeddict-item` ao compartilhar campos entre o grafo e os subgrafos | Funções genéricas que preenchem os campos no próprio dicionário (`add_usage`, `set_result`) |

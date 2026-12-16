@@ -76,7 +76,11 @@ async def main(user_handle: str) -> None:
             services=PostgresDomainServices(sessions),
             kb=PostgresKnowledgeBase(
                 sessions,
-                LiteLLMEmbedder(model=settings.embedding_model, api_base=settings.ollama_base_url),
+                LiteLLMEmbedder(
+                    model=settings.embedding_model,
+                    api_base=settings.ollama_base_url,
+                    on_cpu=settings.local_triage_model is not None,
+                ),
             ),
         )
         conversation = Conversation(build_graph(InMemorySaver()), context)

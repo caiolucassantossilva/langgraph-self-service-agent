@@ -10,7 +10,13 @@ from self_service_agent.settings import Settings
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Impede que o .env e as variáveis do desenvolvedor afetem os testes."""
     monkeypatch.chdir(tmp_path)
-    for name in ("APP_ENVIRONMENT", "APP_LOG_LEVEL", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+    for name in (
+        "APP_ENVIRONMENT",
+        "APP_LOG_LEVEL",
+        "APP_LOCAL_TRIAGE_MODEL",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -42,6 +48,14 @@ def test_reads_provider_keys_without_exposing_them(tmp_path: Path) -> None:
     assert settings.gemini_api_key.get_secret_value() == "valor-ficticio"
     assert "valor-ficticio" not in repr(settings)
     assert settings.anthropic_api_key is None
+
+
+def test_local_triage_is_off_unless_a_model_is_named(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("APP_LOCAL_TRIAGE_MODEL=\n")
+    assert Settings().local_triage_model is None
+
+    (tmp_path / ".env").write_text("APP_LOCAL_TRIAGE_MODEL=qwen3:4b\n")
+    assert Settings().local_triage_model == "qwen3:4b"
 
 
 def test_ignores_unknown_variables(tmp_path: Path) -> None:

@@ -33,3 +33,5 @@ A API ainda não usa o grafo. Para testar com modelos reais:
 cp .env.example .env   # preencha ao menos uma das chaves
 make test-llm          # pode gerar custo na conta dos provedores
 ```
+
+Opcionalmente, a triagem pode rodar em um modelo local, testado em uma placa de 4 GB. Baixe com `ollama pull qwen3:4b` e defina `APP_LOCAL_TRIAGE_MODEL=qwen3:4b` no `.env`. Os especialistas continuam na nuvem, que também serve de reserva para a triagem. Detalhes no [ADR 0006](docs/adr/0006-triagem-local-opcional.md).

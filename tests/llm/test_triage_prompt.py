@@ -20,13 +20,13 @@ from self_service_agent.graph.conversation import Conversation
 from self_service_agent.graph.state import SupportContext
 from self_service_agent.llm.gateway import Alias, LLMUnavailable, LLMUsage, Message
 from self_service_agent.llm.litellm_gateway import LiteLLMGateway, build_router
-from self_service_agent.llm.models import Provider
+from self_service_agent.llm.models import Provider, with_local_triage
 from self_service_agent.rag.search import InMemoryKnowledgeBase
 from self_service_agent.settings import Settings
 
 pytestmark = pytest.mark.llm
 
-PROVIDERS = ["anthropic", "gemini"]
+PROVIDERS = ["anthropic", "gemini", "ollama"]
 
 
 class TriageOnly:
@@ -53,14 +53,22 @@ class TriageOnly:
 
 def conversation_with(provider: Provider) -> Conversation:
     settings = Settings()
-    key = settings.anthropic_api_key if provider == "anthropic" else settings.gemini_api_key
-    if key is None:
-        pytest.skip(f"sem chave para {provider}")
+    if provider == "ollama":
+        if settings.local_triage_model is None:
+            pytest.skip("sem APP_LOCAL_TRIAGE_MODEL")
+        # Sem chaves, não há fallback: a nuvem não pode responder no lugar do modelo local.
+        catalog = with_local_triage(settings.local_triage_model, settings.ollama_base_url)
+        router = build_router({}, catalog)
+    else:
+        key = settings.anthropic_api_key if provider == "anthropic" else settings.gemini_api_key
+        if key is None:
+            pytest.skip(f"sem chave para {provider}")
+        router = build_router({provider: key})
     context = SupportContext(
         tenant_id=UUID(int=1),
         user_id=UUID(int=2),
         role=UserRole.CUSTOMER_ADMIN,
-        llm=TriageOnly(LiteLLMGateway(build_router({provider: key}))),
+        llm=TriageOnly(LiteLLMGateway(router)),
         services=InMemoryDomainServices(),
         kb=InMemoryKnowledgeBase(),
     )

@@ -34,10 +34,14 @@ class Embedder(Protocol):
 class LiteLLMEmbedder:
     """bge-m3 servido pelo Ollama local, chamado pelo LiteLLM."""
 
-    def __init__(self, *, model: str, api_base: str, timeout_s: float = 60) -> None:
+    def __init__(
+        self, *, model: str, api_base: str, timeout_s: float = 60, on_cpu: bool = False
+    ) -> None:
+        """`on_cpu` libera a placa de vídeo para um modelo de chat local (ADR 0006)."""
         self._model = model
         self._api_base = api_base
         self._timeout_s = timeout_s
+        self._options = {"num_gpu": 0} if on_cpu else {}
 
     @property
     def model(self) -> str:
@@ -48,7 +52,11 @@ class LiteLLMEmbedder:
             return []
         try:
             response: Any = await litellm.aembedding(
-                model=self._model, input=texts, api_base=self._api_base, timeout=self._timeout_s
+                model=self._model,
+                input=texts,
+                api_base=self._api_base,
+                timeout=self._timeout_s,
+                **self._options,
             )
         # O LiteLLM converte falhas de conexão e de HTTP nas exceções do SDK da OpenAI.
         except (openai.APIError, litellm.exceptions.APIConnectionError) as error:
