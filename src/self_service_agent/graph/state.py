@@ -8,7 +8,7 @@ que é passado a cada execução e nunca é gravado.
 import operator
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import UUID
 
@@ -27,6 +27,11 @@ Route = Literal[
     "billing_agent",
     "access_agent",
     "manage_memory",
+    "evaluate_policy",
+    "request_approval",
+    "await_approval",
+    "revalidate_action",
+    "execute_action",
     "handoff",
     "compose_response",
 ]
@@ -64,6 +69,12 @@ class SupportState(TypedDict, total=False):
     route: Route | None
     clarification: str | None  # pergunta a fazer ao cliente
     specialist_result: Json | None  # SpecialistResult
+    policy: Json | None  # PolicyDecision
+    action_preview: Json | None  # {"before": ..., "after": ...}, lidos do banco
+    approval: Json | None  # ApprovalRequest
+    approval_decision: Json | None  # ApprovalDecision
+    action_refusal: Json | None  # ActionRefusal
+    execution: Json | None  # ExecutionResult
     escalation: Json | None  # Escalation
     handoff: Json | None  # Handoff
     reply: Json | None  # TurnReply
@@ -80,6 +91,12 @@ TURN_DEFAULTS: SupportState = {
     "route": None,
     "clarification": None,
     "specialist_result": None,
+    "policy": None,
+    "action_preview": None,
+    "approval": None,
+    "approval_decision": None,
+    "action_refusal": None,
+    "execution": None,
     "escalation": None,
     "handoff": None,
     "reply": None,
@@ -102,3 +119,4 @@ class SupportContext:
     limits: TurnLimits = field(default_factory=TurnLimits)
     # Data de hoje para prompts e ferramentas. Os testes fixam uma data.
     today: Callable[[], date] = date.today
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)

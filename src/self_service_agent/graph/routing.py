@@ -7,6 +7,7 @@ sem o grafo e visível no checkpoint.
 
 from dataclasses import dataclass
 
+from self_service_agent.contracts.approval import ApprovalDecision, PolicyDecision, RiskLevel
 from self_service_agent.contracts.handoff import Escalation
 from self_service_agent.contracts.specialist import (
     Answer,
@@ -95,11 +96,7 @@ def decide_after_specialist(result: SpecialistResult) -> Decision:
         case Answer() | NeedsInfo():
             return Decision("compose_response")
         case Proposes():
-            # Até a política de risco existir (Fase 6), nenhuma ação é executada:
-            # toda proposta vai para um humano, que recebe a proposta no handoff.
-            return Decision(
-                "handoff", _escalate("E3", "high", "Ação proposta, sem política de risco ainda")
-            )
+            return Decision("evaluate_policy")
         case CannotResolve(reason="no_evidence"):
             return Decision("handoff", _escalate("E5", "normal", "Sem evidência na base"))
         case CannotResolve(reason="tool_failure"):
@@ -111,12 +108,32 @@ def decide_after_specialist(result: SpecialistResult) -> Decision:
     raise AssertionError(f"resultado sem rota: {result!r}")  # pragma: no cover
 
 
+def decide_after_policy(policy: PolicyDecision) -> Decision:
+    match policy.risk:
+        case RiskLevel.R0 | RiskLevel.R1:
+            return Decision("execute_action")
+        case RiskLevel.R2 | RiskLevel.R3:
+            return Decision("request_approval")
+        case RiskLevel.R4:
+            return Decision("handoff", _escalate("E3", "high", policy.reason))
+
+
+def decide_after_approval(decision: ApprovalDecision) -> Route:
+    routes: dict[str, Route] = {
+        "approved": "revalidate_action",
+        "rejected": "compose_response",
+        "expired": "handoff",
+    }
+    return routes[decision.decision]
+
+
 def _escalate(code: str, priority: str, reason: str) -> Escalation:
     return Escalation.model_validate({"code": code, "priority": priority, "reason": reason})
 
 
 TOOL_FAILURE = _escalate("E6", "high", "Falha de ferramenta")
 LLM_UNAVAILABLE = _escalate("E7", "high", "Nenhum modelo respondeu com uma saída válida")
+APPROVAL_EXPIRED = _escalate("E9", "normal", "Ninguém decidiu a aprovação no prazo")
 BUDGET_EXHAUSTED = _escalate("E8", "normal", "Limite de passos ou de custo do turno atingido")
 
 

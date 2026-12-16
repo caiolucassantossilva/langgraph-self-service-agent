@@ -3,7 +3,7 @@
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP, a **Nexo ERP**. Um grafo em LangGraph tria a demanda, consulta bases, propõe ações e só executa mutações sensíveis depois de uma decisão humana.
 
 - **Repositório:** `caiolucassantossilva/langgraph-self-service-agent`
-- **Estado:** Fases 0, 2, 3, 4 e 5 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
+- **Estado:** Fases 0 e 2 a 6 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
 - **Versões verificadas em:** 14/12/2026
 
 O cenário se inspira no contexto corporativo de empresas como a TOTVS, mas não usa marca, dados, documentação ou sistemas de nenhuma empresa real. Todos os dados são sintéticos.
@@ -625,7 +625,7 @@ A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
 | `tickets` | `tenant_id`, `conversation_id`, `kind`, `priority`, `summary` | `kind`: suporte ou handoff |
 | `conversations` | `id` (igual ao `thread_id`), `tenant_id`, `user_id`; `status` entra na Fase 7 | Chave composta com o tenant do usuário |
 | `turns` | `conversation_id`, `idempotency_key`, `response`, `trace_id` | `UNIQUE (conversation_id, idempotency_key)` |
-| `approvals` | `proposal_id`, `interrupt_id`, `payload`, `payload_hash`, `status`, `expires_at`, `decided_by`, `resumed_at` | `UNIQUE (proposal_id)` |
+| `approvals` | `proposal_id`, `conversation_id`, `requester_id`, `approver`, `payload`, `payload_hash`, `status`, `expires_at`, `decided_by`, `resumed_at` | `UNIQUE (proposal_id)` |
 | `action_executions` | `proposal_id`, `action_type`, `result`, `executed_at` | `UNIQUE (proposal_id)` |
 | `audit_events` | `tenant_id`, `actor_id`, `event_type`, `data`, `created_at` | Somente inserção |
 | `llm_calls` | `turn_id`, `node`, `alias`, `served_model`, tokens, `cost_usd`, `latency_ms` | Fonte do benchmark |
@@ -697,6 +697,9 @@ Regras adicionais:
 - Em R3, quem solicitou não pode aprovar.
 - R2 expira em 30 minutos e R3 em 24 horas.
 - Silêncio nunca é consentimento.
+- Usuário comum do cliente pode pedir `open_ticket` e `reissue_invoice`. As demais ações exigem o administrador.
+
+**Implementado na Fase 6** em `policy/risk.py`, com um teste por linha da tabela ([ADR 0008](docs/adr/0008-aprovacao-gravada-antes-de-retomar.md)).
 
 ### 9.2 Quando escalar para humano
 
@@ -1051,6 +1054,14 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 
 **Pronto quando:** J3, J4 e J5 passam, inclusive reiniciando o processo durante a pausa.
 
+**Resultado:** critério atendido, com testes em processos separados e com modelo real. O desenho está no [ADR 0008](docs/adr/0008-aprovacao-gravada-antes-de-retomar.md). Notas:
+
+- **Grafo:** cinco nós novos, nenhum com LLM. Só `await_approval` chama `interrupt()`.
+- **Banco:** a tabela `approvals` guarda a decisão antes da retomada. Papel, prazo, hash e segregação são conferidos ali.
+- **Camada `application/`:** liga grafo e banco. O chat e o script do operador já a usam, e a API usará na Fase 7.
+- **Operador:** `scripts/approvals.py` lista, aprova, recusa e reconcilia.
+- **Testes obrigatórios da §13:** os seis estão cobertos. Retirar de propósito cada proteção fez algum teste falhar; uma delas não era coberta, e o teste foi acrescentado.
+
 ### Fase 7: API
 
 **Estudar:** lifespan, dependências, SSE, problem details.
@@ -1146,6 +1157,7 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
 | Sem `allowed_fails`, o LiteLLM quase nunca põe em cooldown um grupo com um só modelo | Com o `gemini-3.8-flash` travando, cada chamada esperou 30 s antes do fallback | Política de falhas por modelo em `model_info`, só nos que têm fallback depois (ADR 0005) |
 | `qwen3:4b` e `bge-m3` não cabem juntos em 4 GB de vídeo | O Ollama troca um pelo outro, e a pergunta espera de 10 a 13 s | Embedding das perguntas na CPU quando a triagem é local (ADR 0006) |
+| Mensagem nova em uma thread pausada recomeça o grafo | A aprovação pendente some, sem erro | Conferir a pausa antes de enviar e recusar com `ApprovalPending` (ADR 0008) |
 | O checkpointer não guarda dono: abre qualquer `thread_id` | Um usuário retomaria a conversa de outro | Conferir a posse em `conversations` antes de abrir (ADR 0007) |
 | O Store devolve itens vencidos até a limpeza rodar | Memória expirada ainda seria usada | `omit_expired: True` na configuração de TTL |
 | Busca textual com OU entre as palavras | Casa quase qualquer pergunta, inclusive fora da base | O corte de evidência usa só a similaridade do vetor |

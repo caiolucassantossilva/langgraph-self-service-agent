@@ -116,9 +116,9 @@ def conversation_with(provider: Provider, services: InMemoryDomainServices) -> C
 
 
 def proposal_of(result: TurnResult) -> ActionProposal:
-    handoff: Any = result.state.get("handoff")
-    assert handoff is not None and handoff["proposal"] is not None, result.reply
-    return ActionProposal.model_validate(handoff["proposal"])
+    outcome: Any = result.state.get("specialist_result")
+    assert outcome is not None and outcome["kind"] == "proposal", result.reply
+    return ActionProposal.model_validate(outcome["proposal"])
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -170,6 +170,8 @@ async def test_j3_proposes_the_reissue_with_the_computed_date(provider: Provider
     action = proposal_of(result).action
     assert action.type == "reissue_invoice"
     assert (action.invoice_number, action.new_due_date) == ("1042", TODAY + timedelta(days=5))
+    assert result.state["policy"]["risk"] == "R2"  # type: ignore[index]
+    assert result.reply.status == "awaiting_approval"
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -181,3 +183,15 @@ async def test_j4_proposes_the_new_seat_count(provider: Provider) -> None:
     action = proposal_of(result).action
     assert action.type == "change_license_seats"
     assert (action.module_code, action.new_quantity) == ("FIN", 80)
+    assert result.state["policy"]["risk"] == "R3"  # type: ignore[index]
+    assert result.reply.status == "awaiting_approval"
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_j5_cancellation_goes_to_a_human(provider: Provider) -> None:
+    conversation = conversation_with(provider, services_from_seed())
+
+    result = await conversation.send("Quero cancelar o contrato")
+
+    assert result.reply.status == "handed_off"
+    assert result.state["handoff"]["code"] == "E3"  # type: ignore[index]

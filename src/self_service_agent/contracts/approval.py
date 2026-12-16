@@ -8,8 +8,11 @@ from pydantic import AwareDatetime, model_validator
 
 from self_service_agent.contracts.actions import ActionProposal
 from self_service_agent.contracts.base import Contract
+from self_service_agent.domain.errors import RuleViolationCode
 
 Approver = Literal["requester", "operator"]
+ApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
+RefusalCode = RuleViolationCode | Literal["permission_denied", "conditions_changed"]
 
 
 class RiskLevel(StrEnum):
@@ -62,3 +65,30 @@ class ApprovalDecision(Contract):
         if (self.decision == "expired") != (self.decided_by is None):
             raise ValueError("decided_by é obrigatório, exceto quando a aprovação expira")
         return self
+
+
+class ApprovalRecord(Contract):
+    """A solicitação como está no banco, com a situação e quem decidiu."""
+
+    request: ApprovalRequest
+    status: ApprovalStatus
+    tenant_id: UUID
+    conversation_id: UUID
+    requester_id: UUID
+    decided_by: UUID | None
+    reason: str | None
+
+    @property
+    def decision(self) -> ApprovalDecision:
+        if self.status == "pending":
+            raise ValueError("a solicitação ainda não foi decidida")
+        return ApprovalDecision(
+            decision=self.status, decided_by=self.decided_by, reason=self.reason
+        )
+
+
+class ActionRefusal(Contract):
+    """Por que a ação não será feita. Vai ao cliente, e não a um humano."""
+
+    code: RefusalCode
+    message: str

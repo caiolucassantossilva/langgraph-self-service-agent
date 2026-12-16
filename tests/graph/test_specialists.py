@@ -8,7 +8,11 @@ import pytest
 from tests.graph.conftest import CONTRACT, LOCKED_USER, OTHER_TENANT, TENANT
 from tests.graph.scripted import text, tool_call, tool_calls
 
-from self_service_agent.contracts.actions import ActionProposal, ChangeLicenseSeats
+from self_service_agent.contracts.actions import (
+    ActionProposal,
+    ChangeLicenseSeats,
+    ResetUserAccess,
+)
 from self_service_agent.contracts.specialist import KnowledgeDraft
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.domain.models import InvoiceStatus
@@ -33,6 +37,12 @@ def specialist_calls(conversation: Conversation) -> list[RecordedCall]:
 def tool_results(call: RecordedCall) -> list[dict[str, Any]]:
     """O que as ferramentas devolveram ao modelo, já decodificado."""
     return [json.loads(m["content"]) for m in call.messages if m["role"] == "tool"]
+
+
+def proposal_of(conversation_result: Any) -> ActionProposal:
+    result = conversation_result.state.get("specialist_result")
+    assert result is not None and result["kind"] == "proposal"
+    return ActionProposal.model_validate(result["proposal"])
 
 
 def handoff_of(conversation_result: Any) -> dict[str, Any]:
@@ -120,10 +130,7 @@ async def test_ask_customer_ends_the_turn_with_a_question(start: Start, triage: 
     assert result.reply.message == "Qual o número da fatura?"
 
 
-async def test_proposal_goes_to_handoff_with_the_proposal(
-    start: Start, triage: MakeTriage, services: InMemoryDomainServices
-) -> None:
-    """Até a Fase 6, toda proposta vai para um humano (E3), que a recebe pronta."""
+async def test_proposal_identity_is_generated_by_the_code(start: Start, triage: MakeTriage) -> None:
     conversation = start(
         [triage(Intent.BILLING)],
         specialist=[
@@ -138,16 +145,12 @@ async def test_proposal_goes_to_handoff_with_the_proposal(
 
     result = await conversation.send("Preciso da 1042 com vencimento daqui a 5 dias")
 
-    handoff = handoff_of(result)
-    assert handoff["code"] == "E3"
-    proposal = ActionProposal.model_validate(handoff["proposal"])
+    proposal = proposal_of(result)
     assert proposal.action.type == "reissue_invoice"
-    # Identidade gerada pelo código: mesma ação no mesmo turno dá o mesmo ID.
+    # Mesma ação no mesmo turno dá o mesmo ID.
     assert proposal == ActionProposal.from_draft(
         proposal, thread_id=conversation.thread_id, turn_id=result.state["turn_id"]
     )
-    [ticket] = services.tickets
-    assert "Ação proposta: reissue_invoice" in ticket.summary
 
 
 async def test_invalid_proposal_goes_back_to_the_model(start: Start, triage: MakeTriage) -> None:
@@ -261,14 +264,14 @@ async def test_access_proposes_unlocking_the_user_found_by_the_tool(
     assert users["users"] == [
         {"id": str(LOCKED_USER), "name": "Carla Dias", "role": "customer_user", "status": "locked"}
     ]
-    proposal = handoff_of(result)["proposal"]
-    assert proposal["action"] == {"type": "reset_user_access", "target_user_id": str(LOCKED_USER)}
+    assert proposal_of(result).action == ResetUserAccess(
+        type="reset_user_access", target_user_id=LOCKED_USER
+    )
 
 
 async def test_access_reads_the_contract_before_changing_seats(
     start: Start, triage: MakeTriage
 ) -> None:
-    """J4 até a Fase 6: a proposta sai certa e vai para um humano."""
     conversation = start(
         [triage(Intent.ACCESS)],
         specialist=[
@@ -286,8 +289,7 @@ async def test_access_reads_the_contract_before_changing_seats(
 
     [contract] = tool_results(specialist_calls(conversation)[1])
     assert contract["contract"]["id"] == str(CONTRACT)
-    proposal = ActionProposal.model_validate(handoff_of(result)["proposal"])
-    assert proposal.action == ChangeLicenseSeats(
+    assert proposal_of(result).action == ChangeLicenseSeats(
         type="change_license_seats", module_code="FIN", new_quantity=80
     )
 

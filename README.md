@@ -2,9 +2,10 @@
 
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP com LangGraph, LiteLLM, FastAPI e Langfuse. Todos os dados são sintéticos.
 
-**Estado:** persistência e memória (Fase 5). As conversas ficam no Postgres e sobrevivem a um reinício, conversas longas são resumidas, e as preferências do cliente valem em outras conversas até ele pedir para apagar. Antes disso:
+**Estado:** política de risco e aprovação humana (Fase 6). Ações passam por regras em código: algumas pedem a confirmação do cliente, outras esperam um operador, e as de risco alto vão para uma pessoa. A pausa sobrevive a um reinício, e cada ação é executada no máximo uma vez. Antes disso:
 
-- especialistas reais (Fase 4). O de conhecimento responde com citações de uma base de 27 artigos, usando busca híbrida (texto e vetores) no Postgres. Os de faturas e acessos consultam o banco por ferramentas e propõem ações, que por enquanto vão para um humano;
+- persistência e memória (Fase 5). As conversas ficam no Postgres e sobrevivem a um reinício, conversas longas são resumidas, e as preferências do cliente valem em outras conversas até ele pedir para apagar;
+- especialistas reais (Fase 4). O de conhecimento responde com citações de uma base de 27 artigos, usando busca híbrida (texto e vetores) no Postgres. Os de faturas e acessos consultam o banco por ferramentas e propõem ações;
 - o grafo com triagem, esclarecimento e transferência para humano (Fase 3);
 - execução idempotente de ações e isolamento por cliente no Postgres (Fase 2);
 - o gateway de modelos com fallback (Fase 1), validado com o Gemini. Falta validar com a Anthropic.
@@ -27,6 +28,14 @@ make run                # API em http://127.0.0.1:8000, documentação em /docs
 ```
 
 Para retomar uma conversa do chat: `uv run python scripts/chat.py --conversation ID`, com o ID mostrado na abertura.
+
+Pedidos que exigem operador, como "Aumente nossas licenças de 50 para 80", ficam em uma fila:
+
+```bash
+uv run python scripts/approvals.py list        # o que espera decisão
+uv run python scripts/approvals.py approve ID  # ou: reject ID --reason "..."
+uv run python scripts/approvals.py reconcile   # expira e retoma o que ficou para trás
+```
 
 `make help` lista todos os comandos. O diagrama do grafo, gerado do código, está em [docs/graph.mmd](docs/graph.mmd).
 

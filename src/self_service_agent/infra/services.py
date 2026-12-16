@@ -1,8 +1,12 @@
 """Serviços de domínio sobre o Postgres. Cada chamada é uma transação curta."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import date
 from uuid import UUID
 
+from self_service_agent.contracts.actions import ActionProposal
+from self_service_agent.contracts.approval import ApprovalRecord, ApprovalRequest
+from self_service_agent.contracts.execution import ExecutionResult
 from self_service_agent.domain.models import (
     ComponentState,
     ContractSummary,
@@ -13,7 +17,9 @@ from self_service_agent.domain.models import (
     TicketPriority,
     UserAccess,
 )
+from self_service_agent.infra.approvals import ApprovalRepository
 from self_service_agent.infra.db import Sessions
+from self_service_agent.infra.executor import ActionExecutor
 from self_service_agent.infra.repositories import (
     ContractRepository,
     InvoiceRepository,
@@ -38,9 +44,14 @@ SIMULATED_STATUS = (
 
 class PostgresDomainServices:
     def __init__(
-        self, sessions: Sessions, *, status: Sequence[ServiceStatus] = SIMULATED_STATUS
+        self,
+        sessions: Sessions,
+        *,
+        status: Sequence[ServiceStatus] = SIMULATED_STATUS,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self._sessions = sessions
+        self._executor = ActionExecutor(sessions, today=today)
         self._status = list(status)
 
     async def list_invoices(
@@ -84,3 +95,30 @@ class PostgresDomainServices:
                 subject=subject[:120],
                 summary=summary,
             )
+
+    async def request_approval(
+        self,
+        request: ApprovalRequest,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        requester_id: UUID,
+    ) -> ApprovalRequest:
+        async with self._sessions.begin() as session:
+            return await ApprovalRepository(session).create(
+                request,
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                requester_id=requester_id,
+            )
+
+    async def get_approval(self, *, tenant_id: UUID, approval_id: UUID) -> ApprovalRecord | None:
+        async with self._sessions() as session:
+            return await ApprovalRepository(session).get(
+                tenant_id=tenant_id, approval_id=approval_id
+            )
+
+    async def execute_action(
+        self, proposal: ActionProposal, *, tenant_id: UUID, actor_id: UUID
+    ) -> ExecutionResult:
+        return await self._executor.execute(proposal, tenant_id=tenant_id, actor_id=actor_id)

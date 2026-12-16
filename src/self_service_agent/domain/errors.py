@@ -37,3 +37,27 @@ class ActionNotExecutable(DomainError):
 
 class ProposalConflict(DomainError):
     """O mesmo proposal_id já foi usado para outra ação ou outro tenant."""
+
+
+class ApprovalError(DomainError):
+    """Base das recusas de uma decisão de aprovação."""
+
+
+class ApprovalNotFound(ApprovalError):
+    """Não existe ou é de outro cliente, sem dizer qual dos dois."""
+
+
+class ApprovalForbidden(ApprovalError):
+    """Quem decide não tem o papel exigido, ou é o próprio solicitante em um R3."""
+
+
+class ApprovalAlreadyDecided(ApprovalError):
+    """Outra decisão chegou antes."""
+
+
+class ApprovalExpired(ApprovalError):
+    """O prazo terminou. Silêncio nunca é consentimento."""
+
+
+class PayloadMismatch(ApprovalError):
+    """O que foi exibido a quem decide não é o que está gravado."""

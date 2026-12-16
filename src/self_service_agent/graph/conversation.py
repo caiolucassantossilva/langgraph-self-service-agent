@@ -4,14 +4,27 @@ Na Fase 7, o ConversationService da API faz o mesmo papel, com locks e idempotê
 """
 
 from dataclasses import dataclass
-from typing import cast
-from uuid import uuid4
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command, Interrupt
 
+from self_service_agent.contracts.approval import ApprovalDecision, ApprovalRequest
 from self_service_agent.contracts.turn import TurnReply
 from self_service_agent.graph.builder import SupportGraph
 from self_service_agent.graph.state import SupportContext, SupportState
+
+
+class ApprovalPending(Exception):
+    """A conversa espera uma decisão e não aceita mensagem nova.
+
+    O LangGraph aceitaria: recomeçaria do início e descartaria a pausa em silêncio.
+    """
+
+    def __init__(self, request: ApprovalRequest) -> None:
+        super().__init__("há uma aprovação pendente nesta conversa")
+        self.request = request
 
 
 @dataclass(frozen=True)
@@ -49,14 +62,48 @@ class Conversation:
         self.config: RunnableConfig = {"configurable": {"thread_id": self.thread_id}}
 
     async def send(self, text: str, *, turn_id: str | None = None) -> TurnResult:
+        """Executa um turno.
+
+        Raises: ApprovalPending, se a conversa espera uma decisão.
+        """
+        if (pending := await self.pending_approval()) is not None:
+            raise ApprovalPending(pending)
+        nodes = await self._run({"turn_id": turn_id or str(uuid4()), "user_input": text})
+        return await self._result(nodes)
+
+    async def pending_approval(self) -> ApprovalRequest | None:
+        interrupts = await self._interrupts()
+        return ApprovalRequest.model_validate(interrupts[0].value) if interrupts else None
+
+    async def resume(self, approval_id: UUID, decision: ApprovalDecision) -> TurnResult:
+        """Entrega a decisão ao nó em pausa e leva o turno até o fim.
+
+        Pode ser repetido: se o turno caiu no meio, continua de onde parou; se já
+        terminou, nada roda.
+        """
+        nodes: list[str] = []
+        snapshot = await self.graph.aget_state(self.config)
+        if not snapshot.interrupts and snapshot.next:
+            nodes += await self._run(None)
+        for pause in await self._interrupts():
+            if pause.value["approval_id"] == str(approval_id):
+                # Pelo ID: a decisão nunca é entregue a outra pausa.
+                answer = {pause.id: decision.model_dump(mode="json")}
+                nodes += await self._run(Command(resume=answer))
+        return await self._result(nodes)
+
+    async def _run(self, graph_input: Any) -> list[str]:
         nodes: list[str] = []
         async for update in self.graph.astream(
-            {"turn_id": turn_id or str(uuid4()), "user_input": text},
-            self.config,
-            context=self.context,
-            stream_mode="updates",
+            graph_input, self.config, context=self.context, stream_mode="updates"
         ):
-            nodes.extend(update)
+            nodes.extend(name for name in update if name != "__interrupt__")
+        return nodes
+
+    async def _interrupts(self) -> tuple[Interrupt, ...]:
+        return (await self.graph.aget_state(self.config)).interrupts
+
+    async def _result(self, nodes: list[str]) -> TurnResult:
         snapshot = await self.graph.aget_state(self.config)
         return TurnResult(cast(SupportState, snapshot.values), nodes)
 

@@ -5,6 +5,12 @@ O texto do especialista é repassado como veio; o resto é montado aqui.
 
 from pydantic import TypeAdapter
 
+from self_service_agent.contracts.actions import ActionProposal
+from self_service_agent.contracts.approval import (
+    ActionRefusal,
+    ApprovalDecision,
+    ApprovalRequest,
+)
 from self_service_agent.contracts.handoff import Handoff
 from self_service_agent.contracts.memory import CustomerMemories, MemoryUpdate
 from self_service_agent.contracts.specialist import (
@@ -16,6 +22,7 @@ from self_service_agent.contracts.specialist import (
 )
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.contracts.turn import TurnReply
+from self_service_agent.graph.action_text import execution_reply, rejection_reply
 from self_service_agent.graph.state import SupportState
 from self_service_agent.memory.text import memory_reply
 
@@ -42,9 +49,11 @@ async def compose_response(state: SupportState) -> SupportState:
 def build_reply(state: SupportState) -> TurnReply:
     if (raw_handoff := state.get("handoff")) is not None:
         handoff = Handoff.model_validate(raw_handoff)
+        expired = handoff.code == "E9"
         return _reply(
             "handed_off",
-            "Transferi seu atendimento para a nossa equipe. "
+            ("O prazo para aprovar o pedido terminou, e nada foi alterado. " if expired else "")
+            + "Transferi seu atendimento para a nossa equipe. "
             f"O número do chamado é {str(handoff.ticket_id)[:8].upper()}. "
             "Você receberá o retorno por aqui.",
         )
@@ -57,6 +66,21 @@ def build_reply(state: SupportState) -> TurnReply:
     if (raw_update := state.get("memory_update")) is not None:
         memories = CustomerMemories.model_validate(state.get("memories"))
         return _reply("completed", memory_reply(MemoryUpdate.model_validate(raw_update), memories))
+    if (raw_refusal := state.get("action_refusal")) is not None:
+        return _reply("completed", ActionRefusal.model_validate(raw_refusal).message)
+    if state.get("execution") is not None:
+        result = state["specialist_result"] or {}
+        preview = state["action_preview"] or {}
+        action = ActionProposal.model_validate(result["proposal"]).action
+        return _reply("completed", execution_reply(action, preview["before"], preview["after"]))
+    if (raw_decision := state.get("approval_decision")) is not None:
+        return _reply(
+            "completed",
+            rejection_reply(
+                ApprovalRequest.model_validate(state["approval"]),
+                ApprovalDecision.model_validate(raw_decision),
+            ),
+        )
     if (raw_result := state.get("specialist_result")) is not None:
         return _from_specialist(_SPECIALIST.validate_python(raw_result))
     raw_triage = state.get("triage")
@@ -72,8 +96,8 @@ def _from_specialist(result: SpecialistResult) -> TurnReply:
         case NeedsInfo():
             return _reply("awaiting_user", result.question)  # D8: pergunta encerra o turno
         case Proposes() | CannotResolve():
-            # Estes resultados vão para handoff antes de chegar aqui.
-            raise RuntimeError(f"resultado {result.kind!r} deveria ter passado pelo handoff")
+            # Uma proposta termina em execução, recusa ou handoff antes de chegar aqui.
+            raise RuntimeError(f"resultado {result.kind!r} não é uma resposta final")
     raise AssertionError(f"resultado desconhecido: {result!r}")  # pragma: no cover
 
 

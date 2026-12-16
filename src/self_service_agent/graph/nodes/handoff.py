@@ -68,6 +68,12 @@ def steps_taken(state: SupportState) -> list[str]:
         steps.append(f"Esclarecimentos pedidos: {clarifications}")
     if (result := state.get("specialist_result")) is not None:
         steps.append(f"Especialista: {result['kind']}")
+    if (policy := state.get("policy")) is not None:
+        steps.append(f"Política de risco: {policy['risk']} ({policy['rule_id']})")
+    if (decision := state.get("approval_decision")) is not None:
+        steps.append(f"Aprovação: {decision['decision']}")
+    if (execution := state.get("execution")) is not None:
+        steps.append(f"Execução: {execution['status']} ({execution['error_code']})")
     if state.get("turn_llm_calls"):
         steps.append(f"Chamadas ao modelo no turno: {state['turn_llm_calls']}")
     return steps

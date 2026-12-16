@@ -101,7 +101,7 @@ def _proposal() -> ActionProposal:
     [
         (Answer(kind="answer", text="ok", citations=[]), "compose_response", None),
         (NeedsInfo(kind="needs_info", question="Qual?"), "compose_response", None),
-        (Proposes(kind="proposal", proposal=_proposal()), "handoff", "E3"),
+        (Proposes(kind="proposal", proposal=_proposal()), "evaluate_policy", None),
         (CannotResolve(kind="cannot_resolve", reason="no_evidence"), "handoff", "E5"),
         (CannotResolve(kind="cannot_resolve", reason="tool_failure"), "handoff", "E6"),
         (CannotResolve(kind="cannot_resolve", reason="llm_unavailable"), "handoff", "E7"),

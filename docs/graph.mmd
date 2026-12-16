@@ -12,16 +12,32 @@ graph TD;
 	billing_agent(billing_agent)
 	access_agent(access_agent)
 	manage_memory(manage_memory)
+	evaluate_policy(evaluate_policy)
+	request_approval(request_approval)
+	await_approval(await_approval)
+	revalidate_action(revalidate_action)
+	execute_action(execute_action)
 	handoff(handoff)
 	compose_response(compose_response)
 	persist_memory(persist_memory)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> load_context;
 	access_agent -.-> compose_response;
+	access_agent -.-> evaluate_policy;
 	access_agent -.-> handoff;
+	await_approval -.-> compose_response;
+	await_approval -.-> handoff;
+	await_approval -.-> revalidate_action;
 	billing_agent -.-> compose_response;
+	billing_agent -.-> evaluate_policy;
 	billing_agent -.-> handoff;
 	compose_response --> persist_memory;
+	evaluate_policy -.-> compose_response;
+	evaluate_policy -.-> execute_action;
+	evaluate_policy -.-> handoff;
+	evaluate_policy -.-> request_approval;
+	execute_action -.-> compose_response;
+	execute_action -.-> handoff;
 	guard_input -.-> compose_response;
 	guard_input -.-> triage;
 	handoff --> compose_response;
@@ -30,6 +46,11 @@ graph TD;
 	load_context --> guard_input;
 	manage_memory -.-> compose_response;
 	manage_memory -.-> handoff;
+	request_approval -.-> await_approval;
+	request_approval -.-> handoff;
+	revalidate_action -.-> compose_response;
+	revalidate_action -.-> execute_action;
+	revalidate_action -.-> handoff;
 	triage -.-> access_agent;
 	triage -.-> billing_agent;
 	triage -.-> compose_response;

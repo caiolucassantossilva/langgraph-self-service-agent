@@ -9,6 +9,13 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from self_service_agent.contracts.actions import ActionProposal
+from self_service_agent.contracts.approval import (
+    ApprovalDecision,
+    ApprovalRecord,
+    ApprovalRequest,
+)
+from self_service_agent.contracts.execution import ExecutionResult
 from self_service_agent.domain.models import (
     ContractSummary,
     Invoice,
@@ -50,6 +57,27 @@ class DomainServices(Protocol):
         """Abre o ticket de transferência para a equipe humana e devolve o ID."""
         ...
 
+    async def request_approval(
+        self,
+        request: ApprovalRequest,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        requester_id: UUID,
+    ) -> ApprovalRequest:
+        """Grava a solicitação. Repetir para a mesma proposta devolve a que já existe."""
+        ...
+
+    async def get_approval(
+        self, *, tenant_id: UUID, approval_id: UUID
+    ) -> ApprovalRecord | None: ...
+
+    async def execute_action(
+        self, proposal: ActionProposal, *, tenant_id: UUID, actor_id: UUID
+    ) -> ExecutionResult:
+        """Executa a proposta no máximo uma vez (ADR 0003)."""
+        ...
+
 
 @dataclass(frozen=True)
 class OpenedTicket:
@@ -72,6 +100,8 @@ class InMemoryDomainServices:
     tickets: list[OpenedTicket] = field(default_factory=list)
     # Clientes consultados, na ordem: os testes conferem que só o do contexto aparece.
     queried_tenants: list[UUID] = field(default_factory=list)
+    approvals: dict[UUID, ApprovalRecord] = field(default_factory=dict)
+    executions: dict[UUID, ExecutionResult] = field(default_factory=dict)
 
     async def list_invoices(
         self, *, tenant_id: UUID, status: InvoiceStatus | None = None
@@ -108,3 +138,56 @@ class InMemoryDomainServices:
         ticket = OpenedTicket(uuid4(), tenant_id, conversation_id, priority, subject, summary)
         self.tickets.append(ticket)
         return ticket.id
+
+    async def request_approval(
+        self,
+        request: ApprovalRequest,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        requester_id: UUID,
+    ) -> ApprovalRequest:
+        for record in self.approvals.values():
+            if record.request.proposal.proposal_id == request.proposal.proposal_id:
+                return record.request
+        self.approvals[request.approval_id] = ApprovalRecord(
+            request=request,
+            status="pending",
+            tenant_id=tenant_id,
+            conversation_id=conversation_id,
+            requester_id=requester_id,
+            decided_by=None,
+            reason=None,
+        )
+        return request
+
+    async def get_approval(self, *, tenant_id: UUID, approval_id: UUID) -> ApprovalRecord | None:
+        record = self.approvals.get(approval_id)
+        return record if record is not None and record.tenant_id == tenant_id else None
+
+    async def execute_action(
+        self, proposal: ActionProposal, *, tenant_id: UUID, actor_id: UUID
+    ) -> ExecutionResult:
+        """Só registra que executou: as mutações reais são testadas no ActionExecutor."""
+        if (done := self.executions.get(proposal.proposal_id)) is not None:
+            return done.model_copy(update={"replayed": True})
+        result = ExecutionResult(
+            proposal_id=proposal.proposal_id,
+            action_type=proposal.action.type,
+            status="succeeded",
+            details={"actor_id": str(actor_id)},
+            error_code=None,
+            replayed=False,
+        )
+        self.executions[proposal.proposal_id] = result
+        return result
+
+    def record_decision(self, approval_id: UUID, decision: ApprovalDecision) -> None:
+        """Faz, nos testes do grafo, o papel do ApprovalService."""
+        self.approvals[approval_id] = self.approvals[approval_id].model_copy(
+            update={
+                "status": decision.decision,
+                "decided_by": decision.decided_by,
+                "reason": decision.reason,
+            }
+        )

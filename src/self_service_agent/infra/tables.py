@@ -214,6 +214,58 @@ class TicketRow(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class ApprovalRow(Base):
+    """Solicitação de aprovação. `payload` é o ApprovalRequest exibido a quem decide."""
+
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint("approver IN ('requester', 'operator')", name="approver"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'expired')", name="status"),
+        CheckConstraint(
+            "(decided_by IS NOT NULL) = (status IN ('approved', 'rejected'))",
+            name="decision_has_author",
+        ),
+        CheckConstraint("(decided_at IS NULL) = (status = 'pending')", name="decided_at"),
+        # Segregação: em R3, quem pediu não aprova. A regra também está no serviço.
+        CheckConstraint(
+            "approver <> 'operator' OR decided_by IS NULL OR decided_by <> requester_id",
+            name="operator_is_not_requester",
+        ),
+        CheckConstraint(
+            "approver <> 'requester' OR decided_by IS NULL OR decided_by = requester_id",
+            name="requester_decides",
+        ),
+        CheckConstraint("resumed_at IS NULL OR status <> 'pending'", name="resumed_after_decision"),
+        ForeignKeyConstraint(
+            ["conversation_id", "tenant_id"], ["conversations.id", "conversations.tenant_id"]
+        ),
+        ForeignKeyConstraint(["requester_id", "tenant_id"], ["users.id", "users.tenant_id"]),
+        Index(
+            "ix_approvals_not_resumed",
+            "status",
+            "expires_at",
+            postgresql_where=text("resumed_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    proposal_id: Mapped[UUID] = mapped_column(unique=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    conversation_id: Mapped[UUID]
+    requester_id: Mapped[UUID]
+    approver: Mapped[str] = mapped_column(String(20))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    payload_hash: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'pending'"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    # Nulo com a decisão tomada: o grafo ainda não foi retomado (ver reconciliação).
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created_at()
+
+
 class ActionExecutionRow(Base):
     """Uma linha por proposta executada. A unicidade de proposal_id é a idempotência."""
 
