@@ -3,6 +3,7 @@
 from langgraph.runtime import Runtime
 
 from self_service_agent.contracts.triage import TriageResult
+from self_service_agent.graph.history import project_history
 from self_service_agent.graph.routing import BUDGET_EXHAUSTED, LLM_UNAVAILABLE, decide_after_triage
 from self_service_agent.graph.state import SupportContext, SupportState
 from self_service_agent.graph.usage import add_usage, can_call_llm
@@ -15,10 +16,9 @@ async def triage(state: SupportState, runtime: Runtime[SupportContext]) -> Suppo
     if not can_call_llm(state, context.limits):
         return {"route": "handoff", "escalation": BUDGET_EXHAUSTED.model_dump(mode="json")}
 
-    history = state.get("messages", [])[-context.limits.history_messages :]
     messages: list[Message] = [
         {"role": "system", "content": TRIAGE_SYSTEM},
-        *({"role": m["role"], "content": m["content"]} for m in history),
+        *project_history(state, context.limits),
     ]
     try:
         result, usage = await context.llm.parse(

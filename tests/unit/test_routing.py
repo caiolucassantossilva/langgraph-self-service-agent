@@ -41,6 +41,7 @@ def make_triage(intent: Intent, confidence: float = 0.9, **extra: Any) -> Triage
         (Intent.BILLING, "billing_agent"),
         (Intent.ACCESS, "access_agent"),
         (Intent.OUT_OF_SCOPE, "compose_response"),
+        (Intent.PREFERENCES, "manage_memory"),
         (Intent.HUMAN_REQUEST, "handoff"),
         (Intent.SENSITIVE, "handoff"),
     ],
@@ -118,3 +119,13 @@ def test_follow_route_fails_loudly_without_a_decision() -> None:
     with pytest.raises(RuntimeError):
         follow_route({})
     assert follow_route({"route": "triage"}) == "triage"
+
+
+def test_a_request_wins_over_a_preference_in_the_same_message() -> None:
+    """Se o modelo inverter as duas, o pedido do cliente não pode se perder."""
+    decision = decide_after_triage(
+        make_triage(Intent.PREFERENCES, secondary=[Intent.BILLING]),
+        clarification_count=0,
+        limits=LIMITS,
+    )
+    assert decision.route == "billing_agent"

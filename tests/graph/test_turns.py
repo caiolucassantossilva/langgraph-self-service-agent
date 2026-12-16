@@ -71,7 +71,7 @@ async def test_empty_message_does_not_call_the_model(start: Start) -> None:
 
     result = await conversation.send("   ")
 
-    assert result.nodes == ["load_context", "guard_input", "compose_response"]
+    assert result.nodes == ["load_context", "guard_input", "compose_response", "persist_memory"]
     assert result.reply.status == "awaiting_user"
     assert llm_calls(conversation) == []
 

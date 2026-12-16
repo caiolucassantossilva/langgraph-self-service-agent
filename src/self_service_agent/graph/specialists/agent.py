@@ -14,13 +14,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
-from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
 from self_service_agent.contracts.actions import ActionProposal
+from self_service_agent.contracts.memory import CustomerMemories
 from self_service_agent.contracts.specialist import (
     Answer,
     CannotResolve,
@@ -28,7 +28,9 @@ from self_service_agent.contracts.specialist import (
     Proposes,
     SpecialistResult,
 )
-from self_service_agent.graph.specialists.result import recent_history, set_result
+from self_service_agent.graph.history import project_history
+from self_service_agent.graph.runtime import current_thread_id
+from self_service_agent.graph.specialists.result import memories_of, set_result
 from self_service_agent.graph.specialists.tools import (
     ASK_CUSTOMER,
     ASK_CUSTOMER_DEFINITION,
@@ -53,6 +55,9 @@ class AgentInput(TypedDict, total=False):
 
     turn_id: str
     messages: list[ChatMessage]
+    conversation_summary: str
+    summarized_messages: int
+    memories: Json | None
     llm_usage: list[Json]
     turn_cost_usd: float
     turn_llm_calls: int
@@ -78,7 +83,7 @@ class AgentState(AgentInput, AgentOutput, total=False):
 @dataclass(frozen=True)
 class AgentSpec:
     name: str
-    system_prompt: Callable[[str], str]  # recebe a data de hoje, já formatada
+    system_prompt: Callable[[str, CustomerMemories], str]  # data de hoje formatada e memória
     read_tools: Sequence[ReadTool[Any]]
     proposals: Sequence[ProposalTool]
 
@@ -100,9 +105,11 @@ def build_tool_agent(spec: AgentSpec) -> AgentGraph:
         messages = state.get("agent_messages") or [
             {
                 "role": "system",
-                "content": spec.system_prompt(context.today().strftime("%d/%m/%Y")),
+                "content": spec.system_prompt(
+                    context.today().strftime("%d/%m/%Y"), memories_of(state.get("memories"))
+                ),
             },
-            *recent_history(state.get("messages", []), context.limits.history_messages),
+            *project_history(state, context.limits),
         ]
         steps = state.get("agent_steps", 0)
         if steps >= context.limits.max_agent_steps or not can_call_llm(state, context.limits):
@@ -185,7 +192,7 @@ def _terminal(
         return describe_errors(error)
     except ValueError as error:  # JSON malformado
         return str(error)
-    proposal = ActionProposal.from_draft(draft, thread_id=_thread_id(), turn_id=turn_id)
+    proposal = ActionProposal.from_draft(draft, thread_id=current_thread_id(), turn_id=turn_id)
     return Proposes(kind="proposal", proposal=proposal)
 
 
@@ -197,13 +204,6 @@ def _finish(result: SpecialistResult, update: AgentState | None = None) -> Agent
 
 def _next(state: AgentState) -> NextStep:
     return state.get("next_step", "done")
-
-
-def _thread_id() -> str:
-    thread_id = get_config().get("configurable", {}).get("thread_id")
-    if not isinstance(thread_id, str):
-        raise RuntimeError("o grafo precisa rodar com thread_id para identificar propostas")
-    return thread_id
 
 
 def _tool_message(call: Message, data: Json) -> Message:

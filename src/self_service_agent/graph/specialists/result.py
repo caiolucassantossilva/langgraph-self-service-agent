@@ -1,17 +1,11 @@
 """Partes comuns aos especialistas: entrada do histórico e saída do resultado."""
 
-from collections.abc import Sequence
 from typing import TypedDict
 
+from self_service_agent.contracts.memory import CustomerMemories
 from self_service_agent.contracts.specialist import SpecialistResult
 from self_service_agent.graph.routing import decide_after_specialist
-from self_service_agent.graph.state import ChatMessage, Json, Route
-from self_service_agent.llm.gateway import Message
-
-
-def recent_history(messages: Sequence[ChatMessage], limit: int) -> list[Message]:
-    """Últimas mensagens da conversa, já mascaradas, no formato do gateway."""
-    return [{"role": m["role"], "content": m["content"]} for m in messages[-limit:]]
+from self_service_agent.graph.state import Json, Route
 
 
 class ResultState(TypedDict, total=False):
@@ -29,3 +23,7 @@ def set_result[S: ResultState](update: S, result: SpecialistResult) -> S:
         decision.escalation.model_dump(mode="json") if decision.escalation else None
     )
     return update
+
+
+def memories_of(raw: Json | None) -> CustomerMemories:
+    return CustomerMemories() if raw is None else CustomerMemories.model_validate(raw)

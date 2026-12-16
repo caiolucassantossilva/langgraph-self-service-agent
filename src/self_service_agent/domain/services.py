@@ -39,7 +39,13 @@ class DomainServices(Protocol):
         ...
 
     async def open_handoff_ticket(
-        self, *, tenant_id: UUID, priority: TicketPriority, subject: str, summary: str
+        self,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        priority: TicketPriority,
+        subject: str,
+        summary: str,
     ) -> UUID:
         """Abre o ticket de transferência para a equipe humana e devolve o ID."""
         ...
@@ -49,6 +55,7 @@ class DomainServices(Protocol):
 class OpenedTicket:
     id: UUID
     tenant_id: UUID
+    conversation_id: UUID
     priority: TicketPriority
     subject: str
     summary: str
@@ -90,8 +97,14 @@ class InMemoryDomainServices:
         return list(self.status)
 
     async def open_handoff_ticket(
-        self, *, tenant_id: UUID, priority: TicketPriority, subject: str, summary: str
+        self,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        priority: TicketPriority,
+        subject: str,
+        summary: str,
     ) -> UUID:
-        ticket = OpenedTicket(uuid4(), tenant_id, priority, subject, summary)
+        ticket = OpenedTicket(uuid4(), tenant_id, conversation_id, priority, subject, summary)
         self.tickets.append(ticket)
         return ticket.id

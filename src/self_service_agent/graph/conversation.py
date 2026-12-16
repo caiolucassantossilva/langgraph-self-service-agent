@@ -15,6 +15,16 @@ from self_service_agent.graph.state import SupportContext, SupportState
 
 
 @dataclass(frozen=True)
+class CheckpointInfo:
+    """Um ponto salvo da conversa. `next_nodes` é o que rodaria a partir dele."""
+
+    checkpoint_id: str
+    created_at: str | None
+    step: int
+    next_nodes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TurnResult:
     state: SupportState
     nodes: list[str]  # nós executados, na ordem
@@ -49,3 +59,21 @@ class Conversation:
             nodes.extend(update)
         snapshot = await self.graph.aget_state(self.config)
         return TurnResult(cast(SupportState, snapshot.values), nodes)
+
+    async def checkpoints(self, limit: int = 50) -> list[CheckpointInfo]:
+        """Histórico do grafo, do mais recente ao mais antigo. Só leitura.
+
+        Reexecutar a partir de um ponto (`astream(None, config_com_checkpoint_id)`) repete
+        os efeitos dos nós seguintes, como abrir um ticket: só em ambiente de teste.
+        """
+        found: list[CheckpointInfo] = []
+        async for snapshot in self.graph.aget_state_history(self.config, limit=limit):
+            found.append(
+                CheckpointInfo(
+                    checkpoint_id=snapshot.config["configurable"]["checkpoint_id"],
+                    created_at=snapshot.created_at,
+                    step=(snapshot.metadata or {}).get("step", 0),
+                    next_nodes=snapshot.next,
+                )
+            )
+        return found

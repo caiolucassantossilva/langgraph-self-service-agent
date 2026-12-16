@@ -26,6 +26,7 @@ Route = Literal[
     "knowledge_agent",
     "billing_agent",
     "access_agent",
+    "manage_memory",
     "handoff",
     "compose_response",
 ]
@@ -48,12 +49,16 @@ class SupportState(TypedDict, total=False):
     # Persistem entre turnos.
     messages: Annotated[list[ChatMessage], operator.add]
     clarification_count: int
+    conversation_summary: str
+    summarized_messages: int  # quantas mensagens, do início, o resumo já cobre
 
     # Entrada do turno.
     turn_id: str
     user_input: str
 
     # Campos do turno: load_context zera todos (ver TURN_DEFAULTS).
+    memories: Json | None  # CustomerMemories
+    memory_update: Json | None  # MemoryUpdate
     input_rejection: InputRejection | None
     triage: Json | None  # TriageResult
     route: Route | None
@@ -68,6 +73,8 @@ class SupportState(TypedDict, total=False):
 
 
 TURN_DEFAULTS: SupportState = {
+    "memories": None,
+    "memory_update": None,
     "input_rejection": None,
     "triage": None,
     "route": None,

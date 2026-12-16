@@ -6,6 +6,7 @@ O texto do especialista é repassado como veio; o resto é montado aqui.
 from pydantic import TypeAdapter
 
 from self_service_agent.contracts.handoff import Handoff
+from self_service_agent.contracts.memory import CustomerMemories, MemoryUpdate
 from self_service_agent.contracts.specialist import (
     Answer,
     CannotResolve,
@@ -16,6 +17,7 @@ from self_service_agent.contracts.specialist import (
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.contracts.turn import TurnReply
 from self_service_agent.graph.state import SupportState
+from self_service_agent.memory.text import memory_reply
 
 _SPECIALIST: TypeAdapter[SpecialistResult] = TypeAdapter(SpecialistResult)
 
@@ -52,6 +54,9 @@ def build_reply(state: SupportState) -> TurnReply:
         )
     if (question := state.get("clarification")) is not None:
         return _reply("awaiting_user", question)
+    if (raw_update := state.get("memory_update")) is not None:
+        memories = CustomerMemories.model_validate(state.get("memories"))
+        return _reply("completed", memory_reply(MemoryUpdate.model_validate(raw_update), memories))
     if (raw_result := state.get("specialist_result")) is not None:
         return _from_specialist(_SPECIALIST.validate_python(raw_result))
     raw_triage = state.get("triage")

@@ -36,7 +36,14 @@ async def test_domain_intents_reach_their_specialist(
 ) -> None:
     result = await start([triage(intent)], specialist=[reply]).send(message)
 
-    assert result.nodes == ["load_context", "guard_input", "triage", node, "compose_response"]
+    assert result.nodes == [
+        "load_context",
+        "guard_input",
+        "triage",
+        node,
+        "compose_response",
+        "persist_memory",
+    ]
     assert result.reply.status == "completed"
 
 
@@ -61,7 +68,7 @@ async def test_escalation_intents_open_a_handoff_ticket(
 ) -> None:
     result = await start([triage(intent, secondary=secondary)]).send("Quero falar com alguém")
 
-    assert result.nodes[-2:] == ["handoff", "compose_response"]
+    assert result.nodes[-3:] == ["handoff", "compose_response", "persist_memory"]
     assert result.reply.status == "handed_off"
     handoff = result.state.get("handoff")
     assert handoff is not None
@@ -77,7 +84,13 @@ async def test_out_of_scope_is_answered_without_specialist(
 ) -> None:
     result = await start([triage(Intent.OUT_OF_SCOPE)]).send("Qual a previsão do tempo?")
 
-    assert result.nodes == ["load_context", "guard_input", "triage", "compose_response"]
+    assert result.nodes == [
+        "load_context",
+        "guard_input",
+        "triage",
+        "compose_response",
+        "persist_memory",
+    ]
     assert result.reply.message == OUT_OF_SCOPE
     assert not services.tickets
 

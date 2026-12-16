@@ -11,7 +11,7 @@ from self_service_agent.graph.builder import build_graph
 from self_service_agent.graph.conversation import Conversation
 from self_service_agent.graph.state import SupportContext
 from self_service_agent.infra.db import Sessions
-from self_service_agent.infra.repositories import TicketRepository
+from self_service_agent.infra.repositories import ConversationRepository, TicketRepository
 from self_service_agent.infra.seed import seed_id
 from self_service_agent.infra.services import PostgresDomainServices
 from self_service_agent.llm.fake import FakeLLMGateway
@@ -39,7 +39,11 @@ async def test_handoff_creates_a_ticket_in_the_tenant(sessions: Sessions, count:
         services=PostgresDomainServices(sessions),
         kb=InMemoryKnowledgeBase(),
     )
-    conversation = Conversation(build_graph(InMemorySaver()), context)
+    async with sessions.begin() as session:
+        conversation_id = await ConversationRepository(session).create(
+            tenant_id=AURORA, user_id=context.user_id
+        )
+    conversation = Conversation(build_graph(InMemorySaver()), context, str(conversation_id))
 
     result = await conversation.send("Acho que nossos dados vazaram")
 

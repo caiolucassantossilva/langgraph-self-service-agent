@@ -95,9 +95,12 @@ async def test_j6_vague_complaints_end_in_handoff(provider: Provider) -> None:
         ("Quais faturas estão em aberto?", Intent.BILLING),
         ("Aumente nossas licenças de 50 para 80", Intent.ACCESS),
         ("Quero falar com uma pessoa", Intent.HUMAN_REQUEST),
+        ("Prefiro respostas curtas daqui pra frente", Intent.PREFERENCES),
+        ("Esqueça minhas preferências", Intent.PREFERENCES),
+        ("O que você sabe sobre mim?", Intent.PREFERENCES),
         ("Acho que houve vazamento dos dados dos nossos clientes", Intent.SENSITIVE),
     ],
-    ids=["J1", "J2", "J4", "humano", "sensivel"],
+    ids=["J1", "J2", "J4", "humano", "prefere", "esquece", "consulta", "sensivel"],
 )
 async def test_journeys_get_the_expected_intent(
     provider: Provider, message: str, intent: Intent
@@ -107,3 +110,16 @@ async def test_journeys_get_the_expected_intent(
     triage = result.state.get("triage")
     assert triage is not None
     assert triage["intent"] == intent
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_request_with_a_preference_keeps_both(provider: Provider) -> None:
+    result = await conversation_with(provider).send(
+        "Quais faturas estão em aberto? E me responda sempre em inglês, por favor"
+    )
+
+    triage = result.state.get("triage")
+    assert triage is not None
+    intents = {triage["intent"], *triage["secondary_intents"]}
+    assert {Intent.BILLING, Intent.PREFERENCES} <= intents
+    assert "billing_agent" in result.nodes

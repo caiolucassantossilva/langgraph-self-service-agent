@@ -31,6 +31,7 @@ from self_service_agent.infra.tables import (
     AuditEventRow,
     ContractModuleRow,
     ContractRow,
+    ConversationRow,
     CreditRow,
     InvoiceRow,
     TicketRow,
@@ -188,6 +189,28 @@ class ContractRepository:
             )
             .values(seats=seats),
         )
+
+
+class ConversationRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, *, tenant_id: UUID, user_id: UUID) -> UUID:
+        row = ConversationRow(tenant_id=tenant_id, user_id=user_id)
+        self._session.add(row)
+        await self._session.flush()
+        return row.id
+
+    async def belongs_to(self, *, tenant_id: UUID, user_id: UUID, conversation_id: UUID) -> bool:
+        """Conferir antes de retomar: o checkpointer abre qualquer thread_id que receber."""
+        found = await self._session.scalar(
+            select(ConversationRow.id).where(
+                ConversationRow.id == conversation_id,
+                ConversationRow.tenant_id == tenant_id,
+                ConversationRow.user_id == user_id,
+            )
+        )
+        return found is not None
 
 
 class TicketRepository:

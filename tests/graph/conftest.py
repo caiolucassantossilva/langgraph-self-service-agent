@@ -114,6 +114,7 @@ def kb() -> InMemoryKnowledgeBase:
 def start(services: InMemoryDomainServices, kb: InMemoryKnowledgeBase) -> Start:
     """Abre uma conversa com as respostas roteirizadas do modelo, na ordem dada.
 
+    As conversas de um mesmo teste compartilham o grafo, e portanto a memória.
     `replies` são as da triagem; `specialist`, as dos especialistas. O gateway falso
     falha se o grafo chamar o modelo mais vezes do que o roteiro prevê.
     """
@@ -123,13 +124,18 @@ def start(services: InMemoryDomainServices, kb: InMemoryKnowledgeBase) -> Start:
         replies: list[Reply],
         *,
         specialist: list[Reply] | None = None,
+        memory: list[Reply] | None = None,
+        user_id: UUID = USER,
+        tenant_id: UUID = TENANT,
         limits: TurnLimits | None = None,
     ) -> Conversation:
         context = SupportContext(
-            tenant_id=TENANT,
-            user_id=USER,
+            tenant_id=tenant_id,
+            user_id=user_id,
             role=UserRole.CUSTOMER_ADMIN,
-            llm=FakeLLMGateway({"triage": replies, "specialist": specialist or []}),
+            llm=FakeLLMGateway(
+                {"triage": replies, "specialist": specialist or [], "memory": memory or []}
+            ),
             services=services,
             kb=kb,
             limits=limits or TurnLimits(),

@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     embedding_model: str = "ollama/bge-m3"
 
+    # Sem uso por este prazo, uma memória do cliente expira (§8).
+    memory_ttl_days: int = Field(default=180, gt=0)
+
     # Modelo do Ollama para a triagem, ex.: qwen3:4b. Sem ele, a triagem usa a nuvem (ADR 0006).
     local_triage_model: str | None = None
 

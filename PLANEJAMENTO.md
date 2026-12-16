@@ -3,7 +3,7 @@
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP, a **Nexo ERP**. Um grafo em LangGraph tria a demanda, consulta bases, propõe ações e só executa mutações sensíveis depois de uma decisão humana.
 
 - **Repositório:** `caiolucassantossilva/langgraph-self-service-agent`
-- **Estado:** Fases 0, 2, 3 e 4 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
+- **Estado:** Fases 0, 2, 3, 4 e 5 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
 - **Versões verificadas em:** 14/12/2026
 
 O cenário se inspira no contexto corporativo de empresas como a TOTVS, mas não usa marca, dados, documentação ou sistemas de nenhuma empresa real. Todos os dados são sintéticos.
@@ -248,6 +248,7 @@ stateDiagram-v2
 | `await_approval` | Não | Só chama `interrupt()` e roteia a decisão |
 | `revalidate_action` | Não | Relê os dados e reaplica a política após a pausa |
 | `execute_action` | Não | Executa a mutação com chave de idempotência |
+| `manage_memory` | Sim | Grava ou apaga preferências a pedido do cliente, antes de responder |
 | `handoff` | Não | Cria o ticket de transferência com um resumo estruturado |
 | `compose_response` | Não | Monta a resposta final por template, ou repassa o texto do especialista |
 | `persist_memory` | Sim | Extrai memórias permitidas e atualiza o resumo da conversa |
@@ -622,7 +623,7 @@ A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
 | `invoices` | `tenant_id`, `number`, `amount`, `due_date`, `status` | `UNIQUE (tenant_id, number)` |
 | `credits` | `tenant_id`, `invoice_id`, `amount` | Valor em `NUMERIC(12,2)` |
 | `tickets` | `tenant_id`, `conversation_id`, `kind`, `priority`, `summary` | `kind`: suporte ou handoff |
-| `conversations` | `id` (igual ao `thread_id`), `tenant_id`, `user_id`, `status` | — |
+| `conversations` | `id` (igual ao `thread_id`), `tenant_id`, `user_id`; `status` entra na Fase 7 | Chave composta com o tenant do usuário |
 | `turns` | `conversation_id`, `idempotency_key`, `response`, `trace_id` | `UNIQUE (conversation_id, idempotency_key)` |
 | `approvals` | `proposal_id`, `interrupt_id`, `payload`, `payload_hash`, `status`, `expires_at`, `decided_by`, `resumed_at` | `UNIQUE (proposal_id)` |
 | `action_executions` | `proposal_id`, `action_type`, `result`, `executed_at` | `UNIQUE (proposal_id)` |
@@ -630,7 +631,7 @@ A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
 | `llm_calls` | `turn_id`, `node`, `alias`, `served_model`, tokens, `cost_usd`, `latency_ms` | Fonte do benchmark |
 | `kb_articles`, `kb_chunks` | `content`, `embedding vector(1024)`, `tsv tsvector` | Índices HNSW e GIN |
 
-O Alembic gerencia essas tabelas. Cada uma entra na migração da fase que a usa: as de domínio, `action_executions` e `audit_events` na Fase 2; `kb_*` na 4; `conversations` e `turns` na 5; `approvals` na 6; `llm_calls` na 8. As tabelas do checkpointer e do Store são criadas pelo `setup()` do próprio LangGraph, em um script separado, e ficam excluídas do autogenerate.
+O Alembic gerencia essas tabelas. Cada uma entra na migração da fase que a usa: as de domínio, `action_executions` e `audit_events` na Fase 2; `kb_*` na 4; `conversations` na 5; `turns` na 7, com a idempotência da API; `approvals` na 6; `llm_calls` na 8. As tabelas do checkpointer e do Store são criadas pelo `setup()` do próprio LangGraph, em um script separado, e ficam excluídas do autogenerate.
 
 ---
 
@@ -653,6 +654,7 @@ O checkpoint guarda o histórico completo. Para o modelo vai uma projeção: res
 - **Nunca** vira memória: saldo, quantidade de licenças, permissões, credenciais ou qualquer instrução do tipo "sempre aprove".
 - Memórias entram no prompt como dados não confiáveis e não influenciam a política de risco.
 - O TTL do Store é informado em **minutos**.
+- **Implementado na Fase 5** com preferências de valores fechados, em vez de texto livre ([ADR 0007](docs/adr/0007-memoria-com-valores-fechados.md)).
 
 ### Idempotência e concorrência
 
@@ -1028,6 +1030,14 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 
 **Pronto quando:** uma preferência dita em uma conversa é usada em outra, e apagada sob pedido.
 
+**Resultado:** critério atendido, com testes sem modelo e com o Gemini em processos separados. O desenho está no [ADR 0007](docs/adr/0007-memoria-com-valores-fechados.md). Notas:
+
+- **Persistência:** checkpointer e Store usam o mesmo Postgres. O `make migrate` cria as tabelas deles.
+- **Memória:** a triagem ganhou a intenção `preferences`, e o grafo, os nós `manage_memory` e `persist_memory`.
+- **Resumo:** ao chegar a 12 mensagens, ou a cerca de 1.500 tokens, as antigas viram resumo e ficam as 4 últimas.
+- **Retomada:** `scripts/chat.py --conversation ID` continua uma conversa, só para o dono dela. `/historico` lista os checkpoints.
+- **Problema encontrado com o modelo real:** em "Quais faturas estão em aberto no Financeiro?", o `gemini-3.5-flash-lite` extraía idioma e módulo que ninguém pediu. Um exemplo no prompt corrigiu, e `tests/llm/test_memory_real.py` cobre o caso.
+
 ### Fase 6: política e human-in-the-loop
 
 **Estudar:** `interrupt`, `Command(resume=...)`, idempotência.
@@ -1136,6 +1146,8 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
 | Sem `allowed_fails`, o LiteLLM quase nunca põe em cooldown um grupo com um só modelo | Com o `gemini-3.8-flash` travando, cada chamada esperou 30 s antes do fallback | Política de falhas por modelo em `model_info`, só nos que têm fallback depois (ADR 0005) |
 | `qwen3:4b` e `bge-m3` não cabem juntos em 4 GB de vídeo | O Ollama troca um pelo outro, e a pergunta espera de 10 a 13 s | Embedding das perguntas na CPU quando a triagem é local (ADR 0006) |
+| O checkpointer não guarda dono: abre qualquer `thread_id` | Um usuário retomaria a conversa de outro | Conferir a posse em `conversations` antes de abrir (ADR 0007) |
+| O Store devolve itens vencidos até a limpeza rodar | Memória expirada ainda seria usada | `omit_expired: True` na configuração de TTL |
 | Busca textual com OU entre as palavras | Casa quase qualquer pergunta, inclusive fora da base | O corte de evidência usa só a similaridade do vetor |
 | `make seed` apaga todas as tabelas do metadata de domínio | A base de conhecimento sumiria a cada seed | Tabelas `kb_*` em um metadata separado |
 | mypy estrito recusa `{**a, ...}` quando `a` é outro TypedDict | Erro `typeddict-item` ao compartilhar campos entre o grafo e os subgrafos | Funções genéricas que preenchem os campos no próprio dicionário (`add_usage`, `set_result`) |

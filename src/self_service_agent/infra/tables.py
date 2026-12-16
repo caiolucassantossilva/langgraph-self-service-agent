@@ -87,6 +87,7 @@ class UserRow(Base):
         CheckConstraint(
             "(role = 'support_operator') = (tenant_id IS NULL)", name="operator_has_no_tenant"
         ),
+        UniqueConstraint("id", "tenant_id"),
     )
 
     id: Mapped[UUID] = _uuid_pk()
@@ -174,17 +175,35 @@ class CreditRow(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class ConversationRow(Base):
+    """Dono de cada conversa. O `id` é o `thread_id` dos checkpoints, que não guardam dono."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("id", "tenant_id"),
+        ForeignKeyConstraint(["user_id", "tenant_id"], ["users.id", "users.tenant_id"]),
+        Index("ix_conversations_user_id_created_at", "user_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = _uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[UUID]
+    created_at: Mapped[datetime] = _created_at()
+
+
 class TicketRow(Base):
     __tablename__ = "tickets"
     __table_args__ = (
         CheckConstraint(_one_of("kind", TicketKind), name="kind"),
         CheckConstraint(_one_of("priority", TicketPriority), name="priority"),
         CheckConstraint(_one_of("status", TicketStatus), name="status"),
+        ForeignKeyConstraint(
+            ["conversation_id", "tenant_id"], ["conversations.id", "conversations.tenant_id"]
+        ),
     )
 
     id: Mapped[UUID] = _uuid_pk()
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
-    # A tabela de conversas chega na Fase 5; a chave estrangeira entra com ela.
     conversation_id: Mapped[UUID | None]
     proposal_id: Mapped[UUID | None]
     kind: Mapped[str] = mapped_column(String(20))

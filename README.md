@@ -2,8 +2,9 @@
 
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP com LangGraph, LiteLLM, FastAPI e Langfuse. Todos os dados são sintéticos.
 
-**Estado:** especialistas reais (Fase 4). O de conhecimento responde com citações de uma base de 27 artigos, usando busca híbrida (texto e vetores) no Postgres. Os de faturas e acessos consultam o banco por ferramentas e propõem ações, que por enquanto vão para um humano. Antes disso:
+**Estado:** persistência e memória (Fase 5). As conversas ficam no Postgres e sobrevivem a um reinício, conversas longas são resumidas, e as preferências do cliente valem em outras conversas até ele pedir para apagar. Antes disso:
 
+- especialistas reais (Fase 4). O de conhecimento responde com citações de uma base de 27 artigos, usando busca híbrida (texto e vetores) no Postgres. Os de faturas e acessos consultam o banco por ferramentas e propõem ações, que por enquanto vão para um humano;
 - o grafo com triagem, esclarecimento e transferência para humano (Fase 3);
 - execução idempotente de ações e isolamento por cliente no Postgres (Fase 2);
 - o gateway de modelos com fallback (Fase 1), validado com o Gemini. Falta validar com a Anthropic.
@@ -18,12 +19,14 @@ Requer [uv](https://docs.astral.sh/uv/) 0.13 ou superior e Docker com Compose. O
 make install            # instala as dependências
 make check              # lint, tipos e testes rápidos, sem banco
 make db-up              # sobe o Postgres 17 com pgvector
-make migrate seed       # cria as tabelas e carrega os dados sintéticos
+make migrate seed       # cria as tabelas, inclusive as do LangGraph, e os dados sintéticos
 make kb-ingest          # carrega data/kb/ na base de conhecimento (exige o Ollama)
 make test-integration   # testes contra o Postgres, em um banco separado
 make chat               # conversa com o grafo pelo terminal (exige uma chave no .env)
 make run                # API em http://127.0.0.1:8000, documentação em /docs
 ```
+
+Para retomar uma conversa do chat: `uv run python scripts/chat.py --conversation ID`, com o ID mostrado na abertura.
 
 `make help` lista todos os comandos. O diagrama do grafo, gerado do código, está em [docs/graph.mmd](docs/graph.mmd).
 

@@ -1,11 +1,15 @@
 """Transferência para humano. Sem LLM: funciona mesmo com todos os provedores fora."""
 
+from uuid import UUID
+
 from langgraph.runtime import Runtime
 
 from self_service_agent.contracts.actions import ActionProposal
 from self_service_agent.contracts.handoff import Escalation, Handoff
 from self_service_agent.contracts.triage import TriageResult
 from self_service_agent.domain.models import TicketPriority
+from self_service_agent.graph.history import last_user_message
+from self_service_agent.graph.runtime import current_thread_id
 from self_service_agent.graph.state import SupportContext, SupportState
 
 
@@ -23,6 +27,7 @@ async def handoff(state: SupportState, runtime: Runtime[SupportContext]) -> Supp
         steps.append(f"Ação proposta: {proposal.action.type} ({proposal.justification})")
     ticket_id = await context.services.open_handoff_ticket(
         tenant_id=context.tenant_id,
+        conversation_id=UUID(current_thread_id()),  # o thread_id é o ID da conversa
         priority=TicketPriority(escalation.priority),
         subject=f"[{escalation.code}] {goal}"[:120],
         summary="\n".join([f"Motivo: {escalation.reason}", f"Objetivo: {goal}", *steps]),
@@ -43,8 +48,7 @@ def customer_goal(state: SupportState) -> str:
     """O resumo da triagem ou, se ela falhou, a última mensagem (já mascarada)."""
     if (raw := state.get("triage")) is not None:
         return TriageResult.model_validate(raw).summary
-    user_messages = [m["content"] for m in state.get("messages", []) if m["role"] == "user"]
-    return user_messages[-1] if user_messages else "(sem mensagem)"
+    return last_user_message(state) or "(sem mensagem)"
 
 
 def proposal_of(state: SupportState) -> ActionProposal | None:

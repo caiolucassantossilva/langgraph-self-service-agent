@@ -78,6 +78,13 @@ def decide_after_triage(
             clarification_count=clarification_count + 1,
         )
 
+    if triage.intent is Intent.PREFERENCES:
+        # Se a mensagem também traz um pedido, ele vem primeiro: a preferência é gravada
+        # no fim do turno, por persist_memory.
+        for intent in triage.secondary_intents:
+            if intent in _SPECIALIST_BY_INTENT:
+                return TriageDecision(_SPECIALIST_BY_INTENT[intent])
+        return TriageDecision("manage_memory")
     if triage.intent is Intent.OUT_OF_SCOPE:
         return TriageDecision("compose_response")
     return TriageDecision(_SPECIALIST_BY_INTENT[triage.intent])
@@ -96,7 +103,7 @@ def decide_after_specialist(result: SpecialistResult) -> Decision:
         case CannotResolve(reason="no_evidence"):
             return Decision("handoff", _escalate("E5", "normal", "Sem evidência na base"))
         case CannotResolve(reason="tool_failure"):
-            return Decision("handoff", _escalate("E6", "high", "Falha de ferramenta"))
+            return Decision("handoff", TOOL_FAILURE)
         case CannotResolve(reason="llm_unavailable"):
             return Decision("handoff", LLM_UNAVAILABLE)
         case CannotResolve(reason="step_limit"):
@@ -108,6 +115,7 @@ def _escalate(code: str, priority: str, reason: str) -> Escalation:
     return Escalation.model_validate({"code": code, "priority": priority, "reason": reason})
 
 
+TOOL_FAILURE = _escalate("E6", "high", "Falha de ferramenta")
 LLM_UNAVAILABLE = _escalate("E7", "high", "Nenhum modelo respondeu com uma saída válida")
 BUDGET_EXHAUSTED = _escalate("E8", "normal", "Limite de passos ou de custo do turno atingido")
 

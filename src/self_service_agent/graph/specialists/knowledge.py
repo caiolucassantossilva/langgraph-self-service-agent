@@ -21,7 +21,8 @@ from self_service_agent.contracts.specialist import (
 )
 from self_service_agent.contracts.triage import TriageResult
 from self_service_agent.domain.models import ComponentState, ServiceStatus
-from self_service_agent.graph.specialists.result import recent_history, set_result
+from self_service_agent.graph.history import last_user_message, project_history
+from self_service_agent.graph.specialists.result import memories_of, set_result
 from self_service_agent.graph.state import SupportContext, SupportState
 from self_service_agent.graph.usage import add_usage, can_call_llm
 from self_service_agent.llm.gateway import LLMOutputInvalid, LLMUnavailable, Message
@@ -47,9 +48,13 @@ async def knowledge_agent(state: SupportState, runtime: Runtime[SupportContext])
     messages: list[Message] = [
         {
             "role": "system",
-            "content": knowledge_system(sources=format_sources(hits), status=format_status(status)),
+            "content": knowledge_system(
+                sources=format_sources(hits),
+                status=format_status(status),
+                memories=memories_of(state.get("memories")),
+            ),
         },
-        *recent_history(state.get("messages", []), context.limits.history_messages),
+        *project_history(state, context.limits),
     ]
     try:
         draft, usage = await context.llm.parse(
@@ -65,8 +70,8 @@ async def knowledge_agent(state: SupportState, runtime: Runtime[SupportContext])
 
 def search_query(state: SupportState) -> str:
     """A última mensagem e o resumo da triagem, que completa respostas curtas ("e no RH?")."""
-    user_messages = [m["content"] for m in state.get("messages", []) if m["role"] == "user"]
-    parts = user_messages[-1:]
+    message = last_user_message(state)
+    parts = [message] if message is not None else []
     if (raw := state.get("triage")) is not None:
         parts.append(TriageResult.model_validate(raw).summary)
     return "\n".join(parts)

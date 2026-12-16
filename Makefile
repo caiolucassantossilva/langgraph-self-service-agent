@@ -43,8 +43,9 @@ db-up: ## Sobe o Postgres local e espera ficar pronto
 db-down: ## Para o Postgres local (os dados ficam no volume)
 	docker compose down
 
-migrate: ## Aplica as migrações no banco de desenvolvimento
+migrate: ## Aplica as migrações e cria as tabelas do LangGraph no banco de desenvolvimento
 	uv run alembic upgrade head
+	uv run python -m self_service_agent.infra.persistence
 
 seed: ## Recria os dados sintéticos no banco de desenvolvimento
 	uv run python -m self_service_agent.infra.seed

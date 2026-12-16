@@ -13,6 +13,7 @@ class Intent(StrEnum):
     ACCESS = "access"
     HUMAN_REQUEST = "human_request"
     SENSITIVE = "sensitive"  # jurídico, incidente de segurança, vazamento
+    PREFERENCES = "preferences"  # como quer ser atendido, ou o que lembramos dele
     OUT_OF_SCOPE = "out_of_scope"
     UNCLEAR = "unclear"
 
