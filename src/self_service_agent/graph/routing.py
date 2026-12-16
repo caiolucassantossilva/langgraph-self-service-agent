@@ -89,7 +89,7 @@ def decide_after_specialist(result: SpecialistResult) -> Decision:
             return Decision("compose_response")
         case Proposes():
             # Até a política de risco existir (Fase 6), nenhuma ação é executada:
-            # toda proposta vai para um humano.
+            # toda proposta vai para um humano, que recebe a proposta no handoff.
             return Decision(
                 "handoff", _escalate("E3", "high", "Ação proposta, sem política de risco ainda")
             )

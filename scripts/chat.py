@@ -1,8 +1,8 @@
 """Conversa com o grafo pelo terminal, como um usuário de um dos clientes do seed.
 
 Uso: `make chat` (ou `uv run python scripts/chat.py --user bruno.lima`).
-Exige o Postgres com o seed (`make db-up migrate seed`) e uma chave de modelo no .env.
-A triagem usa o modelo real; os especialistas ainda são provisórios (Fase 4).
+Exige o Postgres com o seed e a base (`make db-up migrate seed kb-ingest`), o Ollama
+com o bge-m3 e uma chave de modelo no .env.
 """
 
 import os
@@ -25,6 +25,8 @@ from self_service_agent.infra.seed import seed_id
 from self_service_agent.infra.services import PostgresDomainServices
 from self_service_agent.infra.tables import UserRow
 from self_service_agent.llm.litellm_gateway import LiteLLMGateway
+from self_service_agent.rag.embeddings import LiteLLMEmbedder
+from self_service_agent.rag.search import PostgresKnowledgeBase
 from self_service_agent.settings import get_settings
 
 EXIT_COMMANDS = {"/sair", "/exit", "/quit"}
@@ -33,11 +35,15 @@ EXIT_COMMANDS = {"/sair", "/exit", "/quit"}
 def describe(result: TurnResult) -> str:
     state = result.state
     lines = [f"\nNexo [{result.reply.status}]: {result.reply.message}"]
+    for number, citation in enumerate(result.reply.citations, start=1):
+        lines.append(f"  [{number}] {citation.title}")
     details = [f"nós: {' > '.join(result.nodes)}"]
     if (triage := state.get("triage")) is not None:
         details.append(f"intenção: {triage['intent']} ({triage['confidence']:.2f})")
     if (handoff := state.get("handoff")) is not None:
         details.append(f"escalonamento: {handoff['code']} / {handoff['priority']}")
+        if (proposal := handoff.get("proposal")) is not None:
+            details.append(f"proposta: {proposal['action']}")
     for usage in state.get("llm_usage", []):
         cost = "?" if usage["cost_usd"] is None else f"US$ {usage['cost_usd']:.5f}"
         fallback = ", fallback" if usage["fallback_used"] else ""
@@ -68,6 +74,10 @@ async def main(user_handle: str) -> None:
             role=UserRole(user.role),
             llm=LiteLLMGateway.from_settings(settings),
             services=PostgresDomainServices(sessions),
+            kb=PostgresKnowledgeBase(
+                sessions,
+                LiteLLMEmbedder(model=settings.embedding_model, api_base=settings.ollama_base_url),
+            ),
         )
         conversation = Conversation(build_graph(InMemorySaver()), context)
         print(f"Conversando como {user.name} ({user.email}). Digite /sair para encerrar.")

@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.168.0",
     "langgraph>=1.3.3",
     "litellm>=1.113.4",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",

@@ -13,8 +13,12 @@ class TurnLimits:
     max_clarifications: int = 2
     # Abaixo disso a triagem é tratada como incerta. A calibrar na Fase 9.
     confidence_threshold: float = 0.6
-    # Mensagens recentes enviadas à triagem.
+    # Mensagens recentes enviadas à triagem e aos especialistas.
     history_messages: int = 8
+    # Chamadas ao modelo dentro do laço de ferramentas de um especialista (E8 ao passar).
+    max_agent_steps: int = 6
+    # Trechos da base enviados ao especialista de conhecimento.
+    kb_results: int = 5
 
     def allows_llm_call(self, *, cost_usd: float, calls: int) -> bool:
         """Custo desconhecido entra como zero aqui; o limite de chamadas segue valendo."""

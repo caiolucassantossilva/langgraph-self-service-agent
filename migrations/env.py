@@ -6,6 +6,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from self_service_agent.infra.tables import Base
+from self_service_agent.rag.tables import KbBase
 from self_service_agent.settings import get_settings
 
 config = context.config
@@ -13,7 +14,9 @@ config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+# Domínio e base de conhecimento ficam em metadatas separados (ver rag/tables.py).
+target_metadata = [Base.metadata, KbBase.metadata]
+_TABLES = {name for metadata in target_metadata for name in metadata.tables}
 
 
 def _database_url() -> str:
@@ -30,7 +33,7 @@ def _include_name(name: str | None, type_: str, parent_names: object) -> bool:
     Sem isso, o autogenerate proporia apagá-las.
     """
     if type_ == "table":
-        return name in target_metadata.tables
+        return name in _TABLES
     return True
 
 

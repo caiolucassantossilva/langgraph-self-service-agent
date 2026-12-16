@@ -8,7 +8,7 @@ from typing import Any
 import litellm
 import openai
 from litellm.router import Router
-from litellm.types.router import RetryPolicy, RouterRateLimitError
+from litellm.types.router import AllowedFailsPolicy, RetryPolicy, RouterRateLimitError
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from self_service_agent.llm.gateway import (
@@ -39,6 +39,23 @@ _RETRY_POLICY = RetryPolicy(
     DefaultRetries=0,
 )
 
+# Quantas falhas um modelo pode ter antes de sair da rota por COOLDOWN_S segundos.
+# Sem isto, um primário que trava até o timeout faz cada chamada esperar o timeout
+# inteiro antes do fallback. Com zero, a primeira falha já desvia as chamadas
+# seguintes; erros com retentativa ganham uma falha a mais, a da própria retentativa.
+# Vale só para modelos com um fallback depois: o último da cadeia é sempre tentado,
+# senão uma falha dele deixaria o alias inteiro indisponível durante o cooldown.
+_ALLOWED_FAILS = AllowedFailsPolicy(
+    TimeoutErrorAllowedFails=0,
+    ServiceUnavailableErrorAllowedFails=0,
+    BadGatewayErrorAllowedFails=0,
+    AuthenticationErrorAllowedFails=0,
+    NotFoundErrorAllowedFails=0,
+    RateLimitErrorAllowedFails=1,
+    InternalServerErrorAllowedFails=1,
+)
+COOLDOWN_S = 60
+
 
 def build_router(
     keys: Mapping[Provider, SecretStr | None],
@@ -52,14 +69,14 @@ def build_router(
     model_list: list[dict[str, Any]] = []
     fallbacks: list[dict[str, list[str]]] = []
 
+    cooldown_policy = _ALLOWED_FAILS.model_dump(exclude_none=True)
     for alias, specs in catalog.items():
         groups: list[str] = []
-        for spec in specs:
-            key = keys.get(spec.provider)
-            if key is None:
-                continue
+        available = [(spec, key) for spec in specs if (key := keys.get(spec.provider)) is not None]
+        for position, (spec, key) in enumerate(available):
             group = alias if not groups else f"{alias}-fallback-{len(groups)}"
             groups.append(group)
+            has_next = position < len(available) - 1
             model_list.append(
                 {
                     "model_name": group,
@@ -70,6 +87,7 @@ def build_router(
                         "timeout": spec.timeout_s,
                         "reasoning_effort": spec.reasoning_effort,
                     },
+                    "model_info": {"allowed_fails_policy": cooldown_policy} if has_next else {},
                 }
             )
         if len(groups) > 1:
@@ -77,7 +95,12 @@ def build_router(
         elif not groups:
             logger.warning("alias %s sem modelo: falta a chave do provedor", alias)
 
-    return Router(model_list=model_list, fallbacks=fallbacks, retry_policy=_RETRY_POLICY)
+    return Router(
+        model_list=model_list,
+        fallbacks=fallbacks,
+        retry_policy=_RETRY_POLICY,
+        cooldown_time=COOLDOWN_S,
+    )
 
 
 class LiteLLMGateway:

@@ -3,30 +3,38 @@
 from collections.abc import Callable
 
 import pytest
+from tests.graph.scripted import text
 
+from self_service_agent.contracts.specialist import KnowledgeDraft
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.domain.models import TicketPriority
 from self_service_agent.domain.services import InMemoryDomainServices
 from self_service_agent.graph.conversation import Conversation
 from self_service_agent.graph.nodes.response import OUT_OF_SCOPE
 from self_service_agent.graph.routing import DEFAULT_CLARIFICATION
+from self_service_agent.llm.fake import Reply
 
 Start = Callable[..., Conversation]
 MakeTriage = Callable[..., TriageResult]
 
 
 @pytest.mark.parametrize(
-    ("intent", "node"),
+    ("intent", "node", "message", "reply"),
     [
-        (Intent.KNOWLEDGE, "knowledge_agent"),
-        (Intent.BILLING, "billing_agent"),
-        (Intent.ACCESS, "access_agent"),
+        (
+            Intent.KNOWLEDGE,
+            "knowledge_agent",
+            "Como faço o fechamento fiscal mensal?",
+            KnowledgeDraft(grounded=True, answer="Acesse Fiscal > Fechamento.", sources=[1]),
+        ),
+        (Intent.BILLING, "billing_agent", "Quais faturas estão em aberto?", text("Duas.")),
+        (Intent.ACCESS, "access_agent", "Quantas licenças temos?", text("50 no Financeiro.")),
     ],
 )
 async def test_domain_intents_reach_their_specialist(
-    start: Start, triage: MakeTriage, intent: Intent, node: str
+    start: Start, triage: MakeTriage, intent: Intent, node: str, message: str, reply: Reply
 ) -> None:
-    result = await start([triage(intent)]).send("Quais faturas estão em aberto?")
+    result = await start([triage(intent)], specialist=[reply]).send(message)
 
     assert result.nodes == ["load_context", "guard_input", "triage", node, "compose_response"]
     assert result.reply.status == "completed"
@@ -106,7 +114,10 @@ async def test_j6_stops_after_two_clarifications(
 async def test_clear_answer_after_clarification_resets_the_counter(
     start: Start, triage: MakeTriage
 ) -> None:
-    conversation = start([triage(Intent.UNCLEAR, confidence=0.2), triage(Intent.BILLING)])
+    conversation = start(
+        [triage(Intent.UNCLEAR, confidence=0.2), triage(Intent.BILLING)],
+        specialist=[text("A segunda via está a caminho.")],
+    )
 
     await conversation.send("Não está funcionando")
     result = await conversation.send("A segunda via da fatura 1042")

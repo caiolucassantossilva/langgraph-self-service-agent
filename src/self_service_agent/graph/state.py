@@ -6,7 +6,9 @@ que é passado a cada execução e nunca é gravado.
 """
 
 import operator
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import UUID
 
@@ -14,6 +16,7 @@ from self_service_agent.domain.models import UserRole
 from self_service_agent.domain.services import DomainServices
 from self_service_agent.llm.gateway import LLMGateway
 from self_service_agent.policy.limits import TurnLimits
+from self_service_agent.rag.search import KnowledgeBase
 
 Json = dict[str, Any]
 
@@ -88,4 +91,7 @@ class SupportContext:
     role: UserRole
     llm: LLMGateway
     services: DomainServices
+    kb: KnowledgeBase
     limits: TurnLimits = field(default_factory=TurnLimits)
+    # Data de hoje para prompts e ferramentas. Os testes fixam uma data.
+    today: Callable[[], date] = date.today

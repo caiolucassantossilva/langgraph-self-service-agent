@@ -148,6 +148,50 @@ async def test_gemini_answers_when_the_primary_fails(
     assert "gemini" in usage.served_model
 
 
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(408, id="timeout"),
+        pytest.param(401, id="chave-invalida"),
+        pytest.param(429, id="limite-depois-da-retentativa"),
+    ],
+)
+async def test_failed_primary_is_skipped_by_the_next_calls(provider: Install, status: int) -> None:
+    """Cooldown: só a primeira chamada paga a espera pelo primário que falhou."""
+    gateway, fake = provider({HAIKU: failure(status), FLASH_LITE: VALID})
+
+    await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+    fake.attempts.clear()
+    _, usage = await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+
+    assert fake.attempts == [FLASH_LITE]
+    assert usage.fallback_used is True
+
+
+async def test_last_model_of_the_chain_is_always_tried(provider: Install) -> None:
+    """Sem isso, uma falha do último modelo deixaria o alias inteiro fora do ar no cooldown."""
+    gateway, fake = provider({HAIKU: failure(408), FLASH_LITE: failure(408)})
+
+    with pytest.raises(LLMUnavailable):
+        await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+    fake.attempts.clear()
+    with pytest.raises(LLMUnavailable):
+        await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+
+    assert fake.attempts == [FLASH_LITE]
+
+
+async def test_bad_request_does_not_take_the_model_out_of_the_route(provider: Install) -> None:
+    """Um pedido inválido é culpa do pedido, não do modelo: o próximo tenta o primário."""
+    gateway, fake = provider({HAIKU: failure(400), FLASH_LITE: VALID})
+
+    await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+    fake.attempts.clear()
+    await gateway.parse(alias="triage", messages=MESSAGES, schema=TriageResult)
+
+    assert fake.attempts == [HAIKU, FLASH_LITE]
+
+
 async def test_specialist_goes_through_the_whole_chain(provider: Install) -> None:
     gateway, fake = provider({SONNET: failure(401), FLASH: failure(408), FLASH_LITE: "ok"})
 

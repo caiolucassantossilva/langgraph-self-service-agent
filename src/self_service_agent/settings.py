@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     # Driver psycopg 3, que atende tanto o SQLAlchemy assíncrono quanto o Alembic.
     database_url: SecretStr = SecretStr("postgresql+psycopg://nexo:nexo@localhost:5432/nexo")
 
+    # Embeddings locais da base de conhecimento (Fase 4), sem custo por chamada.
+    ollama_base_url: str = "http://localhost:11434"
+    embedding_model: str = "ollama/bge-m3"
+
     # Nomes convencionais dos provedores, sem o prefixo APP_.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")

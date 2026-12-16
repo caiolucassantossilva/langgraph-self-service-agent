@@ -5,6 +5,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from langgraph.checkpoint.serde import _msgpack
+from tests.graph.scripted import text
 
 from self_service_agent.contracts.triage import Intent, TriageResult
 from self_service_agent.domain.services import InMemoryDomainServices
@@ -23,7 +24,9 @@ def llm_calls(conversation: Conversation) -> list[RecordedCall]:
 
 
 async def test_fields_of_a_previous_turn_do_not_leak(start: Start, triage: MakeTriage) -> None:
-    conversation = start([triage(Intent.HUMAN_REQUEST), triage(Intent.BILLING)])
+    conversation = start(
+        [triage(Intent.HUMAN_REQUEST), triage(Intent.BILLING)], specialist=[text("Duas.")]
+    )
 
     await conversation.send("Quero falar com uma pessoa")
     result = await conversation.send("Quais faturas estão em aberto?")
@@ -31,11 +34,14 @@ async def test_fields_of_a_previous_turn_do_not_leak(start: Start, triage: MakeT
     assert result.reply.status == "completed"
     assert result.state.get("handoff") is None
     assert result.state.get("escalation") is None
-    assert result.state.get("turn_llm_calls") == 1  # o contador é do turno
+    assert result.state.get("turn_llm_calls") == 2  # o contador é do turno
 
 
 async def test_history_persists_and_reaches_the_triage(start: Start, triage: MakeTriage) -> None:
-    conversation = start([triage(Intent.UNCLEAR, confidence=0.2), triage(Intent.BILLING)])
+    conversation = start(
+        [triage(Intent.UNCLEAR, confidence=0.2), triage(Intent.BILLING)],
+        specialist=[text("A 1042 vence em 13/03/2026.")],
+    )
 
     await conversation.send("Não está funcionando")
     result = await conversation.send("A fatura 1042")
@@ -46,16 +52,18 @@ async def test_history_persists_and_reaches_the_triage(start: Start, triage: Mak
 
 
 async def test_personal_data_is_masked_before_the_model(start: Start, triage: MakeTriage) -> None:
-    conversation = start([triage(Intent.ACCESS)])
+    conversation = start([triage(Intent.ACCESS)], specialist=[text("Vou verificar.")])
 
     result = await conversation.send("Meu CPF é 123.456.789-09 e a senha: hunter2")
 
-    sent = json.dumps(llm_calls(conversation)[0].messages, ensure_ascii=False)
+    [to_triage, to_specialist] = [
+        json.dumps(call.messages, ensure_ascii=False) for call in llm_calls(conversation)
+    ]
     stored = json.dumps(result.state.get("messages"), ensure_ascii=False)
-    for text in (sent, stored):
-        assert "123.456.789-09" not in text
-        assert "hunter2" not in text
-        assert "[CPF]" in text
+    for content in (to_triage, to_specialist, stored):
+        assert "123.456.789-09" not in content
+        assert "hunter2" not in content
+        assert "[CPF]" in content
 
 
 async def test_empty_message_does_not_call_the_model(start: Start) -> None:
@@ -121,11 +129,13 @@ async def test_invalid_output_counts_the_paid_calls(start: Start) -> None:
 
 
 async def test_usage_is_recorded_per_turn(start: Start, triage: MakeTriage) -> None:
-    result = await start([triage(Intent.BILLING)]).send("Quais faturas estão em aberto?")
+    conversation = start([triage(Intent.BILLING)], specialist=[text("Duas.")])
 
-    [usage] = result.state.get("llm_usage", [])
-    assert usage["requested_alias"] == "triage"
-    assert result.state.get("turn_llm_calls") == 1
+    result = await conversation.send("Quais faturas estão em aberto?")
+
+    usages = result.state.get("llm_usage", [])
+    assert [u["requested_alias"] for u in usages] == ["triage", "specialist"]
+    assert result.state.get("turn_llm_calls") == 2
 
 
 async def test_checkpointed_state_is_plain_json(start: Start, triage: MakeTriage) -> None:

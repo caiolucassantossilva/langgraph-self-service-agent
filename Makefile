@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install lint format typecheck test test-integration test-llm check check-all run \
-	db-up db-down migrate seed snapshot chat
+	db-up db-down migrate seed kb-ingest snapshot chat
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-18s %s\n", $$1, $$2}'
@@ -49,7 +49,10 @@ migrate: ## Aplica as migrações no banco de desenvolvimento
 seed: ## Recria os dados sintéticos no banco de desenvolvimento
 	uv run python -m self_service_agent.infra.seed
 
-chat: ## Conversa com o grafo pelo terminal (exige make db-up seed e uma chave no .env)
+kb-ingest: ## Ingere data/kb/ na base de conhecimento (exige o Ollama com o bge-m3)
+	uv run python -m self_service_agent.rag.ingest
+
+chat: ## Conversa com o grafo pelo terminal (exige make db-up seed kb-ingest e uma chave)
 	uv run python scripts/chat.py
 
 run: ## Sobe a API em modo de desenvolvimento

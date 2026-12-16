@@ -2,6 +2,7 @@
 
 from langgraph.runtime import Runtime
 
+from self_service_agent.contracts.actions import ActionProposal
 from self_service_agent.contracts.handoff import Escalation, Handoff
 from self_service_agent.contracts.triage import TriageResult
 from self_service_agent.domain.models import TicketPriority
@@ -17,6 +18,9 @@ async def handoff(state: SupportState, runtime: Runtime[SupportContext]) -> Supp
 
     goal = customer_goal(state)
     steps = steps_taken(state)
+    proposal = proposal_of(state)
+    if proposal is not None:
+        steps.append(f"Ação proposta: {proposal.action.type} ({proposal.justification})")
     ticket_id = await context.services.open_handoff_ticket(
         tenant_id=context.tenant_id,
         priority=TicketPriority(escalation.priority),
@@ -29,7 +33,7 @@ async def handoff(state: SupportState, runtime: Runtime[SupportContext]) -> Supp
         priority=escalation.priority,
         customer_goal=goal,
         steps_taken=steps,
-        proposal=None,  # na Fase 6, a proposta que motivou o escalonamento
+        proposal=proposal,
         trace_id=state["turn_id"],  # até a Fase 8, o turno identifica o rastro
     )
     return {"handoff": result.model_dump(mode="json")}
@@ -41,6 +45,14 @@ def customer_goal(state: SupportState) -> str:
         return TriageResult.model_validate(raw).summary
     user_messages = [m["content"] for m in state.get("messages", []) if m["role"] == "user"]
     return user_messages[-1] if user_messages else "(sem mensagem)"
+
+
+def proposal_of(state: SupportState) -> ActionProposal | None:
+    """A proposta do especialista, se foi ela que motivou o escalonamento (E3)."""
+    result = state.get("specialist_result")
+    if result is None or result["kind"] != "proposal":
+        return None
+    return ActionProposal.model_validate(result["proposal"])
 
 
 def steps_taken(state: SupportState) -> list[str]:

@@ -15,6 +15,14 @@ class Citation(Contract):
     title: str
 
 
+class KnowledgeDraft(Contract):
+    """O que o modelo devolve ao especialista de conhecimento. O código monta as citações."""
+
+    grounded: bool  # os trechos respondem à pergunta?
+    answer: str = Field(max_length=3000)
+    sources: list[int]  # números dos trechos usados, como foram apresentados
+
+
 class Answer(Contract):
     kind: Literal["answer"]
     text: str

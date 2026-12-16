@@ -3,7 +3,7 @@
 Projeto de estudo que simula o autosserviço B2B de um fornecedor fictício de ERP, a **Nexo ERP**. Um grafo em LangGraph tria a demanda, consulta bases, propõe ações e só executa mutações sensíveis depois de uma decisão humana.
 
 - **Repositório:** `caiolucassantossilva/langgraph-self-service-agent`
-- **Estado:** Fases 0, 2 e 3 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
+- **Estado:** Fases 0, 2, 3 e 4 concluídas; Fase 1 implementada e validada com o Gemini, falta validar a Anthropic
 - **Versões verificadas em:** 14/12/2026
 
 O cenário se inspira no contexto corporativo de empresas como a TOTVS, mas não usa marca, dados, documentação ou sistemas de nenhuma empresa real. Todos os dados são sintéticos.
@@ -109,7 +109,7 @@ As dependências Python principais foram resolvidas e instaladas juntas em uma v
 | Docker / Compose | 29.10.2 / 5.8.1 | Instalados na Fase 1; Postgres 17.12 com pgvector 1.0.0 |
 | uv | 0.13.15 | Atualizado na Fase 0 |
 | Python do sistema | 3.14.4 | Usar 3.13 via `uv`, por ser a versão testada |
-| Ollama | Instalado, servidor parado | `ollama serve` e `ollama pull bge-m3` na Fase 4 |
+| Ollama | 0.40.13, com o `bge-m3` | Baixado na Fase 4; cerca de 30 ms por embedding |
 | RAM / CPU / disco livre | 30 GB / 12 threads / 252 GB | Suficiente para o desenvolvimento |
 
 ### Contas e chaves
@@ -764,6 +764,7 @@ O alias `embed` **não tem fallback** para outro modelo: vetores de modelos dife
 - **Validar sempre com Pydantic** depois da resposta. Havendo erro, uma única tentativa de correção e então falha tipada.
 - **Blocos de raciocínio** (`thinking_blocks`) voltam inalterados nas iterações do laço de ferramentas.
 - **Orçamento por turno:** limite inicial de US$ 0,10 e 12 chamadas, verificado antes de cada chamada. Será implementado na Fase 3, quando existir o conceito de turno.
+- **Cooldown:** um modelo que ainda tem fallback depois dele sai da rota por 60 s na primeira falha por timeout, 503 ou chave inválida, e após a retentativa em 429 e 500. O último modelo da cadeia nunca sai. Ver o [ADR 0005](docs/adr/0005-especialistas-e-busca-hibrida.md).
 - **Retentativa em um só lugar:** no `Router`. Não somar `RetryPolicy` do LangGraph nos nós com LLM, para não multiplicar tentativas.
 - **Custo desconhecido** é gravado como nulo, nunca como zero.
 
@@ -1001,6 +1002,16 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 
 **Pronto quando:** J1, J2 e J7 funcionam com modelo real.
 
+**Resultado:** critério atendido com o Gemini; J3 e J4 também produzem a proposta certa. O desenho está no [ADR 0005](docs/adr/0005-especialistas-e-busca-hibrida.md). Notas:
+
+- **Conhecimento:** busca primeiro e chama o modelo uma vez, com os trechos numerados. Só números de trechos apresentados viram citação; sem citação válida, escala com E5.
+- **Financeiro e acessos:** são subgrafos com laço de ferramentas, de no máximo 6 chamadas. As ferramentas `propose_*` são geradas a partir dos contratos das ações. Até a Fase 6, toda proposta vai para um humano (E3), com a proposta no handoff.
+- **Base de conhecimento:** são 27 artigos em `data/kb/`, ingeridos com `make kb-ingest` em cerca de 25 s. A ingestão é idempotente. A busca usa português sem acentos e `bge-m3`, combinados por RRF. O corte de evidência fica em 0,55 de similaridade, calibrado com perguntas dentro e fora da base.
+- **Problemas encontrados com o modelo real:**
+  - O `gemini-3.8-flash` respondeu 503 ou travou até o timeout durante todo o teste. Sem cooldown, cada chamada do especialista levava cerca de 31 s. Com o cooldown, só a primeira chamada espera.
+  - Na J4, o modelo perguntava qual módulo, embora "de 50 para 80" identificasse o Financeiro. Uma regra no prompt corrigiu, e a J4 passou em 3 de 3 execuções.
+- **Testes:** o CI usa embeddings falsos, derivados das palavras, e não precisa do Ollama. `tests/llm/test_specialists_real.py` cobre J1, J2, J3, J4 e J7 com o modelo real.
+
 ### Fase 5: persistência e memória
 
 **Estudar:** checkpoints, threads, `get_state_history`, Store.
@@ -1120,6 +1131,10 @@ Servidor MCP para as ferramentas, LiteLLM Proxy, múltiplas demandas com `Send`,
 | `LANGGRAPH_STRICT_MSGPACK` é lido na importação do LangGraph | Definir depois não tem efeito | Definir no início de cada ponto de entrada; um teste confere |
 | Nó tipado como `Callable[[State], ...]` não passa no mypy em `add_node` | O LangGraph casa o protocolo pelo nome do parâmetro, `state` | `Protocol` com `__call__(self, state: ...)` |
 | `temperature=0` gera `UnsupportedParamsError` nos Claude Haiku e Sonnet 5.5 | Chamada falha | Não enviar o parâmetro |
+| Sem `allowed_fails`, o LiteLLM quase nunca põe em cooldown um grupo com um só modelo | Com o `gemini-3.8-flash` travando, cada chamada esperou 30 s antes do fallback | Política de falhas por modelo em `model_info`, só nos que têm fallback depois (ADR 0005) |
+| Busca textual com OU entre as palavras | Casa quase qualquer pergunta, inclusive fora da base | O corte de evidência usa só a similaridade do vetor |
+| `make seed` apaga todas as tabelas do metadata de domínio | A base de conhecimento sumiria a cada seed | Tabelas `kb_*` em um metadata separado |
+| mypy estrito recusa `{**a, ...}` quando `a` é outro TypedDict | Erro `typeddict-item` ao compartilhar campos entre o grafo e os subgrafos | Funções genéricas que preenchem os campos no próprio dicionário (`add_usage`, `set_result`) |
 
 ### A verificar durante a implementação
 

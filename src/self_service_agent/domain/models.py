@@ -101,3 +101,17 @@ class Ticket(ReadModel):
     subject: str
     summary: str
     created_at: datetime
+
+
+class ComponentState(StrEnum):
+    OPERATIONAL = "operational"
+    DEGRADED = "degraded"  # funciona, com lentidão ou falhas parciais
+    OUTAGE = "outage"
+
+
+class ServiceStatus(ReadModel):
+    """Situação de um componente na página de status (simulada neste projeto)."""
+
+    component: str
+    state: ComponentState
+    message: str | None = None

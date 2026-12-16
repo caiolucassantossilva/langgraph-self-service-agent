@@ -15,6 +15,7 @@ from self_service_agent.infra.repositories import TicketRepository
 from self_service_agent.infra.seed import seed_id
 from self_service_agent.infra.services import PostgresDomainServices
 from self_service_agent.llm.fake import FakeLLMGateway
+from self_service_agent.rag.search import InMemoryKnowledgeBase
 
 pytestmark = pytest.mark.integration
 
@@ -36,6 +37,7 @@ async def test_handoff_creates_a_ticket_in_the_tenant(sessions: Sessions, count:
         role=UserRole.CUSTOMER_ADMIN,
         llm=FakeLLMGateway({"triage": [sensitive]}),
         services=PostgresDomainServices(sessions),
+        kb=InMemoryKnowledgeBase(),
     )
     conversation = Conversation(build_graph(InMemorySaver()), context)
 
