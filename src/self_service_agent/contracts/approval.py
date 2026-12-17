@@ -55,6 +55,23 @@ class ApprovalRequest(Contract):
     expires_at: AwareDatetime
 
 
+class ApprovalView(Contract):
+    """A solicitação como a API a mostra. `payload_hash` volta junto com a decisão."""
+
+    approval_id: UUID
+    conversation_id: UUID
+    action: str
+    summary: str
+    risk: RiskLevel
+    risk_reason: str
+    approver: Approver
+    justification: str
+    before: dict[str, str | int | None]
+    after: dict[str, str | int | None]
+    payload_hash: str
+    expires_at: AwareDatetime
+
+
 class ApprovalDecision(Contract):
     decision: Literal["approved", "rejected", "expired"]
     decided_by: UUID | None

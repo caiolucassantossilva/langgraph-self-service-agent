@@ -566,6 +566,8 @@ Todas as rotas `/v1` exigem `Authorization: Bearer <jwt>`.
     "approver": "operator",
     "before": { "seats": 50 },
     "after": { "seats": 80 },
+    "payload_hash": "sha256:3b1f...",
+    "summary": "Licenças do módulo Fiscal: de 50 para 80",
     "expires_at": "2026-12-15T18:00:00Z"
   },
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -609,7 +611,9 @@ A primeira versão transmite passos, não tokens. Mostrar texto do especialista 
 | 409 | `approval_already_decided` | Segunda decisão sobre a mesma aprovação |
 | 409 | `payload_mismatch` | O hash enviado não corresponde à proposta |
 | 410 | `approval_expired` | Prazo encerrado |
-| 422 | `validation_error` | Corpo inválido |
+| 422 | `validation_error` | Corpo ou cabeçalho inválido |
+| 422 | `idempotency_key_reused` | A mesma chave com outra mensagem |
+| 500 | `internal_error` | Erro inesperado, sem detalhe na resposta |
 | 503 | `dependency_unavailable` | Banco indisponível |
 
 A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
@@ -623,8 +627,8 @@ A queda de todos os LLMs não gera erro HTTP: o turno termina com `handed_off`.
 | `invoices` | `tenant_id`, `number`, `amount`, `due_date`, `status` | `UNIQUE (tenant_id, number)` |
 | `credits` | `tenant_id`, `invoice_id`, `amount` | Valor em `NUMERIC(12,2)` |
 | `tickets` | `tenant_id`, `conversation_id`, `kind`, `priority`, `summary` | `kind`: suporte ou handoff |
-| `conversations` | `id` (igual ao `thread_id`), `tenant_id`, `user_id`; `status` entra na Fase 7 | Chave composta com o tenant do usuário |
-| `turns` | `conversation_id`, `idempotency_key`, `response`, `trace_id` | `UNIQUE (conversation_id, idempotency_key)` |
+| `conversations` | `id` (igual ao `thread_id`), `tenant_id`, `user_id` (a situação é lida do checkpoint) | Chave composta com o tenant do usuário |
+| `turns` | `conversation_id`, `idempotency_key`, `content_hash`, `response` (nula se não terminou), `trace_id` | `UNIQUE (conversation_id, idempotency_key)` |
 | `approvals` | `proposal_id`, `conversation_id`, `requester_id`, `approver`, `payload`, `payload_hash`, `status`, `expires_at`, `decided_by`, `resumed_at` | `UNIQUE (proposal_id)` |
 | `action_executions` | `proposal_id`, `action_type`, `result`, `executed_at` | `UNIQUE (proposal_id)` |
 | `audit_events` | `tenant_id`, `actor_id`, `event_type`, `data`, `created_at` | Somente inserção |
@@ -1073,6 +1077,13 @@ Cada fase termina com algo executável. A estimativa total é de 60 a 80 horas d
 5. Padronizar erros e testar todos os códigos da tabela.
 
 **Pronto quando:** J1 a J7 rodam por HTTP, e o `/docs` corresponde ao contrato.
+
+**Resultado:** critério atendido. J1 a J7 passam por HTTP com modelo roteirizado; J1, J2 e J4 também rodaram com `uvicorn` e modelos reais. O desenho e as diferenças em relação ao contrato estão no [ADR 0009](docs/adr/0009-turno-independente-da-conexao.md). Notas:
+
+- **Queda real:** com `kill -9` durante a triagem, o reenvio com a mesma chave continuou da triagem, sem duplicar a mensagem.
+- **Reconciliação:** a API a executa ao subir e a cada 30 segundos. O script continua disponível.
+- **Testes:** os que usam banco ficam em `tests/integration/test_api.py`; token e contrato, em `tests/api/`. Dez proteções foram retiradas de propósito. Duas passaram despercebidas, e os testes foram corrigidos.
+- **`make token`:** o parâmetro é `WHO`, porque `AS` já é uma variável interna do `make`.
 
 ### Fase 8: observabilidade
 

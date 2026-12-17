@@ -32,7 +32,7 @@ Testes com a versão instalada mostraram dois comportamentos importantes:
 ## Consequências
 
 - `interrupt_id` não fica na tabela, ao contrário do plano: ele é lido do checkpoint na hora de retomar, e por isso nunca fica desatualizado.
-- A reconciliação e a expiração precisam ser chamadas de tempos em tempos. Por enquanto, por `scripts/approvals.py reconcile`; a API assume na Fase 7.
+- A reconciliação e a expiração precisam ser chamadas de tempos em tempos. Desde a Fase 7, a API faz isso; sem ela no ar, use `scripts/approvals.py reconcile`.
 - Uma conversa com pedido em R3 fica parada por até 24 horas. O cliente pode abrir outra.
 - Nada limita quantas segundas vias seguidas o cliente confirma sozinho. Ele pode adiar a mesma fatura várias vezes, 10 dias de cada vez.
 - Entre a conferência e a execução há um intervalo curto. O executor repete as regras com a linha travada, mas não compara de novo com o que foi aprovado.

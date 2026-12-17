@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +25,7 @@ from self_service_agent.domain.errors import (
 )
 from self_service_agent.domain.models import UserRole, UserStatus
 from self_service_agent.infra.db import Sessions
+from self_service_agent.infra.locks import try_lock_conversation
 from self_service_agent.infra.repositories import AuditRepository
 from self_service_agent.infra.tables import ApprovalRow, UserRow
 
@@ -91,8 +92,16 @@ class ApprovalRepository:
 class ApprovalService:
     """Quem decide, quando e uma vez só."""
 
-    def __init__(self, sessions: Sessions, *, now: Callable[[], datetime] = utc_now) -> None:
+    def __init__(
+        self,
+        sessions: Sessions,
+        *,
+        lock_sessions: Sessions | None = None,
+        now: Callable[[], datetime] = utc_now,
+    ) -> None:
+        """`lock_sessions` vem de um pool separado: ver infra/locks.py."""
         self._sessions = sessions
+        self._lock_sessions = lock_sessions or sessions
         self._now = now
 
     async def decide(
@@ -187,6 +196,21 @@ class ApprovalService:
             ApprovalRow.expires_at > self._now(),
         )
 
+    async def list_pending_for_requester(self, requester_id: UUID) -> list[ApprovalRecord]:
+        return await self._list(
+            ApprovalRow.status == "pending",
+            ApprovalRow.approver == "requester",
+            ApprovalRow.requester_id == requester_id,
+            ApprovalRow.expires_at > self._now(),
+        )
+
+    async def get_open(self, conversation_id: UUID) -> ApprovalRecord | None:
+        """A solicitação que ainda prende a conversa: sem decisão ou sem retomada."""
+        found = await self._list(
+            ApprovalRow.conversation_id == conversation_id, ApprovalRow.resumed_at.is_(None)
+        )
+        return found[0] if found else None
+
     async def list_not_resumed(self) -> list[ApprovalRecord]:
         return await self._list(ApprovalRow.status != "pending", ApprovalRow.resumed_at.is_(None))
 
@@ -197,18 +221,12 @@ class ApprovalService:
         Entrega None se não há o que retomar ou se outro processo está retomando agora.
         Uma exceção no bloco desfaz a marca, e a reconciliação tenta de novo.
         """
-        async with self._sessions.begin() as session:
+        async with self._lock_sessions.begin() as session:
             row = await session.get(ApprovalRow, approval_id)
             if row is None or row.status == "pending":
                 yield None
                 return
-            locked = await session.scalar(
-                select(
-                    func.pg_try_advisory_xact_lock(
-                        func.hashtextextended(str(row.conversation_id), 0)
-                    )
-                )
-            )
+            locked = await try_lock_conversation(session, row.conversation_id)
             await session.refresh(row)  # outro processo pode ter terminado antes da trava
             if not locked or row.resumed_at is not None:
                 yield None

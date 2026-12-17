@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install lint format typecheck test test-integration test-llm check check-all run \
-	db-up db-down migrate seed kb-ingest snapshot chat
+	db-up db-down migrate seed kb-ingest snapshot chat token
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-18s %s\n", $$1, $$2}'
@@ -56,5 +56,9 @@ kb-ingest: ## Ingere data/kb/ na base de conhecimento (exige o Ollama com o bge-
 chat: ## Conversa com o grafo pelo terminal (exige make db-up seed kb-ingest e uma chave)
 	uv run python scripts/chat.py
 
-run: ## Sobe a API em modo de desenvolvimento
+WHO ?= ana.souza
+token: ## Emite um token de desenvolvimento para a API (ex.: make token WHO=paula.viana)
+	@uv run python scripts/issue_token.py --user $(WHO)
+
+run: ## Sobe a API em modo de desenvolvimento (exige APP_JWT_SECRET no .env)
 	uv run uvicorn self_service_agent.api.app:create_app --factory --reload

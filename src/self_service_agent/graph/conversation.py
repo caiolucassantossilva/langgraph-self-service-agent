@@ -1,8 +1,11 @@
-"""Conduz turnos de uma conversa no grafo. Usado pelo chat de terminal e pelos testes.
+"""Conduz turnos de uma conversa no grafo.
 
-Na Fase 7, o ConversationService da API faz o mesmo papel, com locks e idempotência.
+O chat de terminal usa esta classe direto. A API passa antes pelo ConversationService
+(application/conversations.py), que acrescenta trava e idempotência.
 """
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -38,6 +41,21 @@ class CheckpointInfo:
 
 
 @dataclass(frozen=True)
+class StepStarted:
+    node: str
+
+
+@dataclass(frozen=True)
+class StepCompleted:
+    node: str
+    duration_ms: int
+
+
+Step = StepStarted | StepCompleted
+OnStep = Callable[[Step], None]
+
+
+@dataclass(frozen=True)
 class TurnResult:
     state: SupportState
     nodes: list[str]  # nós executados, na ordem
@@ -61,15 +79,28 @@ class Conversation:
         self.thread_id = thread_id or str(uuid4())
         self.config: RunnableConfig = {"configurable": {"thread_id": self.thread_id}}
 
-    async def send(self, text: str, *, turn_id: str | None = None) -> TurnResult:
+    async def send(
+        self, text: str, *, turn_id: str | None = None, on_step: OnStep | None = None
+    ) -> TurnResult:
         """Executa um turno.
 
         Raises: ApprovalPending, se a conversa espera uma decisão.
         """
         if (pending := await self.pending_approval()) is not None:
             raise ApprovalPending(pending)
-        nodes = await self._run({"turn_id": turn_id or str(uuid4()), "user_input": text})
-        return await self._result(nodes)
+        graph_input = {"turn_id": turn_id or str(uuid4()), "user_input": text}
+        return await self._result(await self._run(graph_input, on_step))
+
+    async def is_at_turn(self, turn_id: str) -> bool:
+        """Se o último turno que o checkpoint conhece é este."""
+        snapshot = await self.graph.aget_state(self.config)
+        return snapshot.values.get("turn_id") == turn_id
+
+    async def finish_turn(self, *, on_step: OnStep | None = None) -> TurnResult:
+        """Continua um turno que caiu no meio, sem repetir os nós já concluídos."""
+        snapshot = await self.graph.aget_state(self.config)
+        unfinished = snapshot.next and not snapshot.interrupts
+        return await self._result(await self._run(None, on_step) if unfinished else [])
 
     async def pending_approval(self) -> ApprovalRequest | None:
         interrupts = await self._interrupts()
@@ -92,12 +123,25 @@ class Conversation:
                 nodes += await self._run(Command(resume=answer))
         return await self._result(nodes)
 
-    async def _run(self, graph_input: Any) -> list[str]:
+    async def _run(self, graph_input: Any, on_step: OnStep | None = None) -> list[str]:
+        """Só os nós do grafo principal aparecem; os passos dos subgrafos, não."""
         nodes: list[str] = []
-        async for update in self.graph.astream(
-            graph_input, self.config, context=self.context, stream_mode="updates"
+        started: dict[str, float] = {}
+        async for part in self.graph.astream(
+            graph_input, self.config, context=self.context, stream_mode=["tasks"], version="v2"
         ):
-            nodes.extend(name for name in update if name != "__interrupt__")
+            if part["type"] != "tasks":
+                continue
+            task = part["data"]
+            if "input" in task:
+                started[task["id"]] = time.perf_counter()
+                if on_step:
+                    on_step(StepStarted(task["name"]))
+            elif not task["interrupts"] and not task["error"]:  # pausado não é concluído
+                nodes.append(task["name"])
+                if on_step:
+                    elapsed = time.perf_counter() - started[task["id"]]
+                    on_step(StepCompleted(task["name"], round(elapsed * 1000)))
         return nodes
 
     async def _interrupts(self) -> tuple[Interrupt, ...]:

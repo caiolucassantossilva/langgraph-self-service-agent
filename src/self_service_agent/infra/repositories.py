@@ -5,6 +5,7 @@ filtra por ele. O valor vem sempre do token, nunca do modelo nem do corpo da req
 Um recurso de outro tenant é tratado como inexistente. Um teste verifica a regra.
 """
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any, cast
@@ -13,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import CursorResult, Update, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from self_service_agent.contracts.turn import TurnResponse
 from self_service_agent.domain.models import (
     ContractStatus,
     ContractSummary,
@@ -35,6 +37,7 @@ from self_service_agent.infra.tables import (
     CreditRow,
     InvoiceRow,
     TicketRow,
+    TurnRow,
     UserRow,
 )
 
@@ -211,6 +214,64 @@ class ConversationRepository:
             )
         )
         return found is not None
+
+
+@dataclass(frozen=True)
+class Turn:
+    id: UUID
+    content_hash: str
+    trace_id: str
+    response: TurnResponse | None
+
+
+class TurnRepository:
+    """Turnos pedidos pela API, por chave de idempotência."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find(
+        self, *, tenant_id: UUID, conversation_id: UUID, idempotency_key: UUID
+    ) -> Turn | None:
+        row = await self._session.scalar(
+            select(TurnRow).where(
+                TurnRow.tenant_id == tenant_id,
+                TurnRow.conversation_id == conversation_id,
+                TurnRow.idempotency_key == idempotency_key,
+            )
+        )
+        if row is None:
+            return None
+        response = None if row.response is None else TurnResponse.model_validate(row.response)
+        return Turn(row.id, row.content_hash, row.trace_id, response)
+
+    async def create(
+        self,
+        *,
+        tenant_id: UUID,
+        conversation_id: UUID,
+        idempotency_key: UUID,
+        content_hash: str,
+        trace_id: str,
+    ) -> Turn:
+        row = TurnRow(
+            tenant_id=tenant_id,
+            conversation_id=conversation_id,
+            idempotency_key=idempotency_key,
+            content_hash=content_hash,
+            trace_id=trace_id,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return Turn(row.id, content_hash, trace_id, None)
+
+    async def complete(self, *, tenant_id: UUID, response: TurnResponse) -> None:
+        await _update_one(
+            self._session,
+            update(TurnRow)
+            .where(TurnRow.id == response.turn_id, TurnRow.tenant_id == tenant_id)
+            .values(response=response.model_dump(mode="json"), completed_at=func.now()),
+        )
 
 
 class TicketRepository:

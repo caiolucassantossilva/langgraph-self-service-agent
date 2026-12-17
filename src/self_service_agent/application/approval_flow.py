@@ -4,6 +4,7 @@ A ordem é sempre: gravar a decisão, retomar, marcar como retomada. Uma queda e
 ponto deixa a decisão gravada com `resumed_at` nulo, e `reconcile` termina o trabalho.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Literal
@@ -38,7 +39,11 @@ class ApprovalFlow:
         payload_hash: str,
         reason: str | None = None,
     ) -> TurnResult | None:
-        """Decide e retoma. None se outro processo já está retomando a conversa."""
+        """Decide e retoma.
+
+        None se a decisão foi gravada, mas a conversa ainda não continuou: outro processo a
+        está usando ou a retomada falhou. A reconciliação termina o trabalho.
+        """
         try:
             await self._approvals.decide(
                 approval_id,
@@ -48,9 +53,17 @@ class ApprovalFlow:
                 reason=reason,
             )
         except ApprovalExpired:
-            await self.resume(approval_id)  # o cliente precisa saber que o prazo acabou
+            await self.try_resume(approval_id)  # o cliente precisa saber que o prazo acabou
             raise
-        return await self.resume(approval_id)
+        return await self.try_resume(approval_id)
+
+    async def try_resume(self, approval_id: UUID) -> TurnResult | None:
+        """Como `resume`, mas uma falha não esconde que a decisão já está gravada."""
+        try:
+            return await self.resume(approval_id)
+        except Exception:
+            logger.exception("falha ao retomar a aprovação %s", approval_id)
+            return None
 
     async def resume(self, approval_id: UUID) -> TurnResult | None:
         async with self._approvals.resuming(approval_id) as record:
@@ -69,9 +82,15 @@ class ApprovalFlow:
         await self._approvals.expire_due()
         resumed = 0
         for record in await self._approvals.list_not_resumed():
-            try:
-                if await self.resume(record.request.approval_id) is not None:
-                    resumed += 1
-            except Exception:  # uma conversa com problema não impede as outras
-                logger.exception("falha ao retomar a aprovação %s", record.request.approval_id)
+            # Uma conversa com problema não impede as outras.
+            if await self.try_resume(record.request.approval_id) is not None:
+                resumed += 1
         return resumed
+
+    async def reconcile_forever(self, interval_seconds: float) -> None:
+        while True:
+            try:
+                await self.reconcile()
+            except Exception:  # ex.: banco fora do ar. A próxima volta tenta de novo.
+                logger.exception("falha na reconciliação")
+            await asyncio.sleep(interval_seconds)

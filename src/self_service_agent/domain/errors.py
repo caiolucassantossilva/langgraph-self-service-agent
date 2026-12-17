@@ -39,6 +39,18 @@ class ProposalConflict(DomainError):
     """O mesmo proposal_id já foi usado para outra ação ou outro tenant."""
 
 
+class ConversationNotFound(DomainError):
+    """Não existe ou é de outra pessoa, sem dizer qual dos dois."""
+
+
+class ConversationBusy(DomainError):
+    """Um turno ou uma retomada está em andamento na conversa."""
+
+
+class IdempotencyKeyReused(DomainError):
+    """A mesma chave chegou com outra mensagem."""
+
+
 class ApprovalError(DomainError):
     """Base das recusas de uma decisão de aprovação."""
 

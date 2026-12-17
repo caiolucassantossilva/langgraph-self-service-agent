@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     # Modelo do Ollama para a triagem, ex.: qwen3:4b. Sem ele, a triagem usa a nuvem (ADR 0006).
     local_triage_model: str | None = None
 
+    # Assina os tokens de desenvolvimento da API. Sem valor padrão: com um segredo público,
+    # qualquer pessoa emitiria um token válido. Gere com `openssl rand -hex 32`.
+    jwt_secret: SecretStr | None = Field(default=None, min_length=32)
+
+    # De quanto em quanto tempo a API expira aprovações e retoma decisões pendentes.
+    reconcile_interval_seconds: float = Field(default=30, gt=0)
+
     # Nomes convencionais dos provedores, sem o prefixo APP_.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")

@@ -191,6 +191,33 @@ class ConversationRow(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class TurnRow(Base):
+    """Um turno pedido pela API. O `id` é o `turn_id` do grafo.
+
+    `response` nulo indica um turno que não terminou: está em andamento ou o processo caiu.
+    """
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "idempotency_key"),
+        CheckConstraint("(response IS NULL) = (completed_at IS NULL)", name="completed_at"),
+        ForeignKeyConstraint(
+            ["conversation_id", "tenant_id"], ["conversations.id", "conversations.tenant_id"]
+        ),
+    )
+
+    id: Mapped[UUID] = _uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    conversation_id: Mapped[UUID]
+    idempotency_key: Mapped[UUID]
+    content_hash: Mapped[str] = mapped_column(String(80))  # da mensagem já mascarada
+    trace_id: Mapped[str] = mapped_column(String(32))
+    # none_as_null: sem isto, None viraria o valor JSON `null`, e não NULL.
+    response: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[datetime] = _created_at()
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class TicketRow(Base):
     __tablename__ = "tickets"
     __table_args__ = (
